@@ -1,0 +1,1339 @@
+import { types, edgeKinds, epcRoleKinds, makeNode, example, uid, validateDiagram, diagramDocument, idefPage, idefKind, idefSide, portSides, portStops, oppositeSide, idefSheet, nextIdefCode, decomposeDiagram, collectBranches, maxWaypoints, waypointLimit } from './model.mjs';
+import { icon, shape, escape as esc, renderGraph, bounds, toSVG, portPoint, orthogonal, linePath, roundedPath, idefGeometry, framePoint, orgGeometry, moveOrgSegment } from './graphics.mjs';
+import { inspectSource, describeDiagnostic, sourceDiagnostic } from './json-editor.mjs';
+
+const $ = id => document.getElementById(id);
+const canvas = $('canvas'), scene = $('scene'), dialog = $('modal');
+const button = (id, name, glyph) => { $(id).innerHTML = icon(glyph) + name; };
+button('export','Экспорт','export'); button('mcp-open','MCP','plug');
+button('import-global','Импорт','import');
+$('import-global').title = 'Импорт JSON';
+$('import-global').setAttribute('aria-label','Импорт JSON');
+button('help','Справка','help'); button('visual-tab','Холст','grid'); button('code-tab','JSON','code');
+$('new').innerHTML = icon('plus'); $('crumb-arrow').innerHTML = icon('chevron');
+$('new-folder').innerHTML = icon('folder');
+$('inspector-icon').innerHTML = icon('sliders');
+
+let documents = new Map(), activeId, selected, linkFrom, placing, drag;
+let folders = [], refreshVersion = 0;
+const librarySelection = new Set();
+let multiSelect = false, rangeStart, diagramClipboard, pasteFolder = '', libraryBusy = false;
+const collapsed = new Set(JSON.parse(localStorage.getItem('freestudio-collapsed') ?? '[]'));
+let tool = 'select', mode = 'visual', grid = true, snap = true, magnets = true, moveOrgChildren = true;
+let hover, pointer, guides = [], spacePan = false, previousTap;
+let view = { x: 0, y: 0, s: 1 };
+let undo = [], redo = [], toastTimer;
+const pending = new Map(), writing = new Map(), failures = new Map();
+const active = () => documents.get(activeId)?.diagram;
+const clone = structuredClone;
+const childrenOf = id => [...documents.values()].map(item => item.diagram).filter(d => d.parent?.diagramId === id);
+const childOf = (id,nodeId) => childrenOf(id).find(d => d.parent.nodeId === nodeId);
+const workspaceDiagrams = () => [...documents.values()].map(item => item.diagram);
+function theme(dark) {
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  $('theme').innerHTML = icon(dark ? 'sun' : 'moon');
+  $('theme').setAttribute('aria-pressed',String(dark));
+  $('theme').setAttribute('aria-label','Тёмная тема');
+  $('theme').title = dark ? 'Включить светлую тему' : 'Включить тёмную тему';
+  document.querySelector('meta[name=theme-color]').content = dark ? '#151924' : '#f7f8fc';
+  localStorage.setItem('freestudio-theme',dark ? 'dark' : 'light');
+}
+theme(localStorage.getItem('freestudio-theme') === 'dark');
+$('theme').onclick = () => theme(document.documentElement.dataset.theme !== 'dark');
+
+async function request(path, options) {
+  const response = await fetch(path, options);
+  const payload = await response.json();
+  if (!response.ok) throw new Error(payload.error || 'Ошибка сохранения');
+  return payload;
+}
+function toast(message) {
+  $('toast').textContent = message;
+  $('toast').hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { $('toast').hidden = true; }, 3400);
+}
+function saveStatus() {
+  $('save-state').hidden = !failures.size;
+}
+function flush(id) {
+  if (writing.has(id)) return writing.get(id);
+  if (!pending.has(id)) return Promise.resolve();
+  const task = writeDiagram(id);
+  writing.set(id,task);
+  saveStatus();
+  return task;
+}
+async function writeDiagram(id) {
+  try {
+    while (pending.has(id)) {
+      const current = pending.get(id);
+      const entry = documents.get(id);
+      const saved = await request('/api/diagrams/' + id, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ diagram: current, revision: entry.revision }),
+      });
+      entry.revision = saved.revision;
+      if (pending.get(id) === current) pending.delete(id);
+    }
+    failures.delete(id);
+  } catch (error) {
+    failures.set(id, error.message);
+    toast(error.message);
+  } finally {
+    writing.delete(id);
+    saveStatus();
+  }
+}
+function persist(diagram) {
+  pending.set(diagram.id, clone(diagram));
+  void flush(diagram.id);
+}
+window.addEventListener('beforeunload', e => {
+  if (pending.size || writing.size || sourceDirty()) e.preventDefault();
+});
+async function refresh() {
+  const version = refreshVersion;
+  const known = new Map([...documents].map(([id,item]) => [id,item.revision]));
+  const [list,nextFolders] = await Promise.all([request('/api/diagrams'),request('/api/folders')]);
+  if (version !== refreshVersion) return;
+  const present = new Set(list.map(item => item.diagram.id));
+  let changed = false, currentChanged = false;
+  for (const [id,revision] of known) {
+    if (!present.has(id) && documents.get(id)?.revision === revision &&
+        !pending.has(id) && !writing.has(id) && !(id === activeId && (drag || sourceDirty()))) {
+      documents.delete(id);
+      changed = true;
+    }
+  }
+  if (JSON.stringify(folders) !== JSON.stringify(nextFolders)) { folders = nextFolders; changed = true; }
+  for (const item of list) {
+    const id = item.diagram.id;
+    if (pending.has(id) || writing.has(id) || (id === activeId && (drag || sourceDirty()))) continue;
+    if ((documents.get(id)?.revision ?? -1) < item.revision) {
+      documents.set(id,item);
+      changed = true;
+      if (id === activeId) currentChanged = true;
+    }
+  }
+  if (!active() && documents.size) choose(documents.keys().next().value);
+  else if (!active()) render();
+  else if (currentChanged) { undo = []; redo = []; render(); }
+  else if (changed) renderList();
+}
+function choose(id) {
+  if (id === activeId) return;
+  if (sourceDirty()) { toast('Примените изменения JSON или сбросьте их.'); return; }
+  activeId = id;
+  selected = linkFrom = placing = hover = pointer = null;
+  guides = [];
+  previousTap = null;
+  tool = 'select'; mode = 'visual'; undo = []; redo = [];
+  render();
+  fit();
+}
+function commit(previous) {
+  const d = active();
+  if (JSON.stringify(previous) === JSON.stringify(d)) return;
+  undo.push(previous);
+  if (undo.length > 80) undo.shift();
+  redo = [];
+  persist(d);
+  render();
+}
+function mutate(fn) {
+  const before = clone(active());
+  fn(active());
+  commit(before);
+}
+function history(direction) {
+  const stack = direction === 'undo' ? undo : redo;
+  if (!stack.length || sourceDirty()) return;
+  if (!preservesChildren(stack.at(-1))) return;
+  (direction === 'undo' ? redo : undo).push(clone(active()));
+  documents.get(activeId).diagram = stack.pop();
+  selected = null; linkFrom = null;
+  persist(active()); render();
+}
+const sourceText = () => active() ? JSON.stringify(diagramDocument(active()), null, 2) : '';
+const sourceDirty = () => mode === 'code' && $('source').value !== sourceText();
+function setMode(next) {
+  if (next === 'visual' && sourceDirty()) { toast('Примените правки JSON или нажмите «Сбросить».'); return; }
+  mode = next;
+  render();
+  if (mode === 'visual') fit();
+}
+function setTool(next) {
+  tool = next;
+  placing = linkFrom = hover = pointer = null;
+  renderToolbar(); renderScene();
+}
+function preservesChildren(d) {
+  if (childrenOf(d.id).some(child => d.notation !== 'idef0' ||
+      !d.nodes.some(n => n.id === child.parent.nodeId && n.type === 'activity' && n.code === child.parent.code))) {
+    toast('У блока есть декомпозиция. Сохраните блок и его код.');
+    return false;
+  }
+  return true;
+}
+async function decompose(nodeId) {
+  const d = active();
+  const n = d?.notation === 'idef0' && d.nodes.find(n => n.id === nodeId && n.type === 'activity');
+  if (!n || sourceDirty()) return;
+  const existing = childOf(d.id,n.id);
+  if (existing) { choose(existing.id); return; }
+  if (pending.has(d.id)) await flush(d.id);
+  if (active() !== d || !d.nodes.includes(n) || pending.has(d.id) || childOf(d.id,n.id)) return;
+  try {
+    const child = validateDiagram(decomposeDiagram(d,n));
+    documents.set(child.id,{diagram:child,revision:0});
+    persist(child);
+    choose(child.id);
+  } catch (error) { toast(error.message); }
+}
+function renderList() {
+  const diagrams = workspaceDiagrams();
+  for (const id of librarySelection) if (!documents.has(id)) librarySelection.delete(id);
+  renderLibraryTools();
+  const folderIds = new Set(folders.map(f => f.id));
+  const tree = (d,depth,path = new Set()) => {
+    if (path.has(d.id)) return '';
+    const branch = new Set([...path,d.id]);
+    const t = types[d.notation];
+    const children = childrenOf(d.id), key = 'diagram-'+d.id;
+    return `<div class="tree-row" style="--indent:${Math.min(depth*10,36)}px">
+      ${children.length ? `<button type="button" class="tree-toggle" data-toggle="${key}" aria-label="Декомпозиции" aria-expanded="${!collapsed.has(key)}">${icon('chevron')}</button>` : ''}
+      <button type="button" class="diagram-link ${d.id === activeId ? 'active' : ''} ${librarySelection.has(d.id) ? 'marked' : ''} ${diagramClipboard?.mode === 'cut' && diagramClipboard.ids.includes(d.id) ? 'cut-item' : ''}" data-diagram="${d.id}" draggable="${!d.parent && !multiSelect}" title="${esc(d.title)}"
+        ${multiSelect ? `aria-pressed="${librarySelection.has(d.id)}"` : ''}>
+      ${multiSelect ? `<span class="row-check" aria-hidden="true">${librarySelection.has(d.id) ? icon('check') : ''}</span>` : ''}
+      <span class="tile" style="--tile:${t.color}">${icon(t.icon)}</span><span><strong>${esc(d.title)}</strong><small>${t.label}${d.notation === 'idef0' ? ' · ' + idefPage(d) : ''}</small></span></button></div>
+      ${collapsed.has(key) ? '' : children.map(child => tree(child,depth+1,branch)).join('')}`;
+  };
+  const roots = diagrams.filter(d => !d.parent || !documents.has(d.parent.diagramId));
+  $('diagrams').innerHTML = folders.map(f => {
+    const key = 'folder-'+f.id;
+    return `<button type="button" class="folder-row" data-folder="${f.id}" data-toggle="${key}" aria-expanded="${!collapsed.has(key)}">
+      ${icon('chevron')}${icon('folder')}<span>${esc(f.title)}</span></button>
+      ${collapsed.has(key) ? '' : roots.filter(d => d.folderId === f.id).map(d => tree(d,1)).join('')}`;
+  }).join('') + (folders.length ? '<div class="root-drop" data-folder="">Без папки</div>' : '') +
+    roots.filter(d => !folderIds.has(d.folderId)).map(d => tree(d,0)).join('');
+}
+function renderLibraryTools() {
+  const count = librarySelection.size;
+  const unavailable = multiSelect ? !count : !activeId;
+  const operations = (multiSelect || diagramClipboard) ? [
+    ['copy','copy','Копировать (Ctrl+C)',unavailable],
+    ['cut','cut','Вырезать (Ctrl+X)',unavailable],
+    ['paste','paste','Вставить (Ctrl+V)',!diagramClipboard],
+    ['duplicate','duplicate','Дублировать (Ctrl+D)',unavailable],
+    ['delete','trash','Удалить (Delete)',unavailable],
+  ].map(([action,glyph,label,disabled]) => `<button type="button" class="icon-button" data-library="${action}"
+    title="${label}" aria-label="${label}" ${disabled || libraryBusy ? 'disabled' : ''}>${icon(glyph)}</button>`).join('') : '';
+  $('library-tools').innerHTML = `<div class="library-toolbar"><button type="button" class="button subtle" data-library="toggle" aria-pressed="${multiSelect}">
+    ${icon('multi')}${multiSelect ? 'Выбрано ' + count : 'Выбрать несколько'}</button>${multiSelect ? '<button type="button" class="icon-button" data-library="clear" title="Снять выбор" aria-label="Снять выбор">'+icon('close')+'</button>' : ''}</div>
+    ${operations ? `<div class="library-operations">${operations}</div>` : ''}
+    ${diagramClipboard && folders.length ? `<label class="field library-folder"><span>Вставить в</span><select id="paste-folder"><option value="">Без папки</option>${folders.map(f => `<option value="${f.id}" ${f.id === pasteFolder ? 'selected' : ''}>${esc(f.title)}</option>`).join('')}</select></label>` : ''}`;
+}
+function selectLibraryRow(id,event) {
+  if (!multiSelect && activeId && activeId !== id) {
+    librarySelection.add(activeId);
+    rangeStart = activeId;
+  }
+  multiSelect = true;
+  if (event.shiftKey && rangeStart) {
+    const visible = [...$('diagrams').querySelectorAll('[data-diagram]')].map(btn => btn.dataset.diagram);
+    const start = visible.indexOf(rangeStart), end = visible.indexOf(id);
+    if (start >= 0 && end >= 0) {
+      if (!event.ctrlKey && !event.metaKey) librarySelection.clear();
+      visible.slice(Math.min(start,end),Math.max(start,end)+1).forEach(id => librarySelection.add(id));
+    } else librarySelection.add(id);
+  } else {
+    if (librarySelection.has(id)) librarySelection.delete(id);
+    else librarySelection.add(id);
+    rangeStart = id;
+  }
+  renderList();
+  [...$('diagrams').querySelectorAll('[data-diagram]')].find(btn => btn.dataset.diagram === id)?.focus({preventScroll:true});
+}
+function render() {
+  const d = active();
+  renderList();
+  if (!d) {
+    $('diagram-title').textContent = 'Создайте диаграмму';
+    $('crumb').textContent = 'Диаграммы';
+    for (const id of ['notation','palette-tag','palette','inspector','counts','status-left','status-right','scene']) $(id).textContent = '';
+    renderToolbar();
+    $('export').disabled = true;
+    $('source-panel').hidden = true;
+    canvas.hidden = false;
+    $('canvas-tools').textContent = '';
+    return;
+  }
+  const t = types[d.notation];
+  $('crumb').textContent = d.title;
+  $('notation').innerHTML = icon(t.icon) + t.label + (d.notation === 'idef0' ? ' · ' + idefPage(d) : '');
+  if (d.parent && documents.has(d.parent.diagramId)) {
+    $('notation').insertAdjacentHTML('beforeend',`<button type="button" class="parent-link" data-diagram="${d.parent.diagramId}">↑ К родительской диаграмме</button>`);
+  }
+  $('diagram-title').textContent = d.title;
+  $('palette-tag').textContent = d.notation === 'org' ? 'Оргструктура' : t.label;
+  $('palette').innerHTML = Object.entries(t.shapes).map(([type,[label,w,h,fill]]) =>
+    `<button type="button" class="shape-button" draggable="true" data-shape="${type}"><svg viewBox="-4 -4 ${w+8} ${h+8}" aria-hidden="true">${shape({type,w,h,fill},false,true)}</svg>${label}</button>`).join('');
+  $('visual-tab').classList.toggle('active',mode === 'visual');
+  $('code-tab').classList.toggle('active',mode === 'code');
+  canvas.hidden = mode === 'code';
+  $('source-panel').hidden = mode !== 'code';
+  if (mode === 'code') resetSource();
+  $('export').disabled = false;
+  renderToolbar(); renderInspector(); renderScene();
+}
+const ctl = (action, glyph, title, label='', active=false, disabled=false) =>
+  `<button type="button" class="tool-button ${active ? 'active' : ''}" data-action="${action}" title="${title}" aria-label="${title}" ${disabled ? 'disabled' : ''}>${icon(glyph)}${label}</button>`;
+const divider = '<span class="tool-divider"></span>';
+function renderToolbar() {
+  canvas.dataset.tool = tool;
+  $('toolbar').hidden = mode === 'code';
+  $('toolbar').innerHTML = ctl('select','mouse','Выбор (V)','Выбор',tool === 'select') +
+    ctl('pan','hand','Перемещение холста (H)','Рука',tool === 'pan') +
+    ctl('link','link','Связь (L)','Связь',tool === 'link') + divider +
+    ctl('undo','undo','Отменить (Ctrl+Z)','',false,!undo.length) + ctl('redo','redo','Повторить (Ctrl+Shift+Z)','',false,!redo.length) +
+    divider + ctl('grid','grid','Показать или скрыть сетку (G)','',grid) + ctl('fit','fit','Вписать диаграмму (F)','Вписать');
+  const idef = active()?.notation === 'idef0';
+  const instruction = tool === 'place' ? 'Щёлкните на холсте для размещения' : tool === 'link' ?
+    (linkFrom ? 'Отпустите на подсвеченной точке' : idef ? 'Потяните от любой стороны блока или от рамки' :
+      'Наведите на фигуру и потяните за точку на контуре') : 'Готово к редактированию';
+  $('status-left').textContent = mode === 'code' ? 'JSON • UTF-8' : instruction;
+  $('status-right').textContent = mode === 'code' ? 'Позиции и стили сохраняются в JSON' : 'FreeStudio';
+}
+function renderScene() {
+  if (!active()) return;
+  canvas.dataset.notation = active().notation;
+  const gridStep = 18 * view.s;
+  canvas.classList.toggle('no-grid', !grid || gridStep < 5);
+  canvas.style.backgroundSize = `${gridStep}px ${gridStep}px`;
+  canvas.style.backgroundPosition = `${view.x-gridStep/2}px ${view.y-gridStep/2}px`;
+  scene.innerHTML = `<g transform="translate(${view.x} ${view.y}) scale(${view.s})">${renderGraph(active(),selected,linkFrom?.node?.id)}${canvasOverlay()}</g>`;
+  if (!active().nodes.length && !active().edges.length) {
+    scene.insertAdjacentHTML('beforeend','<text x="50%" y="47%" text-anchor="middle" fill="#657189" font-size="14">Добавьте фигуру из палитры</text>');
+  }
+  $('counts').textContent = `Фигуры: ${active().nodes.length}   ·   Связи: ${active().edges.length}`;
+  $('canvas-tools').innerHTML = ctl('out','minus','Уменьшить') +
+    `<button type="button" class="tool-button zoom-value" data-action="actual" title="Масштаб 100%">${Math.round(view.s*100)}%</button>` +
+    ctl('in','plus','Увеличить') + divider + ctl('fit','fit','Вписать диаграмму');
+}
+function fit() {
+  if (!active() || canvas.hidden) return;
+  const {x,y,w,h} = bounds(active());
+  const {width,height} = canvas.getBoundingClientRect();
+  const s = Math.min(1.13, (width-46)/w, (height-(active().notation === 'idef0' ? 100 : 64))/h);
+  view = {s: Math.max(.02,s), x: (width-w*s)/2-x*s, y: (height-h*s)/2-y*s-10 };
+  renderScene();
+}
+function zoom(s, x = canvas.clientWidth/2, y = canvas.clientHeight/2) {
+  s = Math.max(.02,Math.min(3,s));
+  const ratio = s/view.s;
+  view = {s,x:x-(x-view.x)*ratio,y:y-(y-view.y)*ratio};
+  renderScene();
+}
+const field = (name,label,value,kind='text',extra='') =>
+  `<label class="field"><span>${label}</span><input data-field="${name}" type="${kind}" value="${esc(value)}" ${extra}></label>`;
+function renderInspector() {
+  const d = active();
+  if (!d) return;
+  const n = d.nodes.find(n => n.id === selected);
+  const e = d.edges.find(e => e.id === selected);
+  const org = d.notation === 'org', idef = d.notation === 'idef0';
+  const title = n ? types[d.notation].shapes[n.type][0] : e ? 'Связь' : 'Диаграмма';
+  let content = `<div class="inspector-card"><span class="tile">${icon(n ? 'box' : e ? 'link' : types[d.notation].icon)}</span>${title}</div>`;
+  if (n) {
+    content += `<label class="field"><span>Название</span><textarea data-field="label" maxlength="240">${esc(n.label)}</textarea></label>` +
+      (org ? `<label class="field"><span>Тип</span><select data-field="type">${Object.entries(types.org.shapes).map(([id,[label]]) => `<option value="${id}" ${id === n.type ? 'selected' : ''}>${label}</option>`).join('')}</select></label>` :
+        n.type === 'boundary' ? '' : field('code','Код',n.code,'text',idef ? 'readonly' : 'maxlength="36"')) +
+      '<div class="property-group">Положение и размер</div><div class="fields-grid">' +
+      field('x','X',n.x,'number','min="-100000" max="100000" step="any"') + field('y','Y',n.y,'number','min="-100000" max="100000" step="any"') +
+      field('w','Ширина',n.w,'number','min="20" max="4000" step="any"') + field('h','Высота',n.h,'number','min="20" max="4000" step="any"') + '</div>';
+    if (idef && n.type === 'activity') content += `<button type="button" class="button subtle" data-action="decompose">${icon('flow')}${childOf(d.id,n.id) ? 'Открыть декомпозицию' : 'Декомпозировать'}</button>`;
+  } else if (e) {
+    const output = idef && (e.to === null || d.nodes.some(n => n.id === e.to && n.type === 'boundary'));
+    const epc = d.notation === 'epc', roleLink = epc && isRoleLink(d,e.from,e.to);
+    const kinds = Object.entries(edgeKinds[d.notation]).filter(([id]) =>
+      (!idef || (id === 'output') === output || id === e.kind) && (!epc || roleLink || !Object.hasOwn(epcRoleKinds,id)));
+    content += field('label','Подпись',e.label,'text','maxlength="120"' + (idef ? ' required' : '')) +
+      `<label class="field"><span>Тип связи</span><select data-field="kind">${kinds.map(([id,label]) => `<option value="${id}" ${id === e.kind ? 'selected' : ''}>${label}</option>`).join('')}</select></label>`;
+    if (idef) {
+      content += '<p class="inspector-hint">Перетащите подпись, чтобы поменять её положение. Концы стрелки можно перемещать отдельно.</p>';
+      if (e.labelOffset) content += '<button type="button" class="button subtle" data-action="reset-label">Вернуть подпись</button>';
+    }
+    if (org || idef) {
+      content += '<p class="inspector-hint">Потяните за отрезок между углами связи. Горизонтальные отрезки двигаются вверх и вниз, вертикальные — влево и вправо.</p>';
+      if (e.waypoints?.length) content += '<button type="button" class="button subtle" data-action="reset-route">Автоматический маршрут</button>';
+    }
+  } else {
+    content += field('title','Название',d.title,'text','maxlength="160"') + field('notation','Нотация',types[d.notation].label,'text','readonly') +
+      '<div class="property-group">Отображение</div>' +
+      `<label class="switch">Показывать сетку<input type="checkbox" data-display="grid" ${grid ? 'checked' : ''}></label>` +
+      `<label class="switch">Привязка к сетке<input type="checkbox" data-display="snap" ${snap ? 'checked' : ''}></label>` +
+      `<label class="switch">Магниты к фигурам<input type="checkbox" data-display="magnets" ${magnets ? 'checked' : ''}></label>` +
+      (org ? `<label class="switch">Двигать дочерние блоки<input type="checkbox" data-display="org-children" ${moveOrgChildren ? 'checked' : ''}></label>` : '');
+    if (folders.length && !d.parent) {
+      content += '<div class="property-group">Размещение</div>' +
+        `<label class="field"><span>Папка</span><select data-field="folderId"><option value="">Без папки</option>${folders.map(f => `<option value="${f.id}" ${d.folderId === f.id ? 'selected' : ''}>${esc(f.title)}</option>`).join('')}</select></label>`;
+    }
+    content += `<button type="button" class="button danger" data-action="delete-diagram">${icon('trash')}Удалить диаграмму</button>`;
+  }
+  if (n || e) content += `<button type="button" class="button danger" data-action="remove">${icon('trash')}Удалить</button>`;
+  $('inspector').innerHTML = content;
+}
+function remove() {
+  if (!selected || sourceDirty()) return;
+  if (childOf(activeId,selected)) { toast('У блока есть диаграмма декомпозиции.'); return; }
+  const id = selected; selected = null;
+  mutate(d => {
+    const detached = new Set(d.edges.filter(e => [e.id,e.from,e.to].includes(id)).flatMap(e => [e.from,e.to]));
+    if (d.notation === 'idef0' && d.nodes.some(n => n.id === id && n.type === 'activity')) {
+      for (const e of d.edges.filter(e => e.to === id || e.from === id)) {
+        const geometry = idefGeometry(d,e);
+        const name = e.from === id ? 'from' : 'to';
+        const {xy:[x,y],side} = geometry[name];
+        applyEnd(e,name,{free:{x,y,side}});
+      }
+    }
+    d.nodes = d.nodes.filter(n => n.id !== id);
+    d.edges = d.edges.filter(e => ![e.id,e.from,e.to].includes(id));
+    if (d.notation === 'idef0') d.nodes = d.nodes.filter(n => n.type !== 'boundary' || !detached.has(n.id) ||
+      d.edges.some(e => e.to === n.id || e.from === n.id));
+  });
+}
+function action(a) {
+  if (!active()) return;
+  if (['select','pan','link'].includes(a)) setTool(a);
+  if (['undo','redo'].includes(a)) history(a);
+  if (a === 'fit') fit();
+  if (a === 'in') zoom(view.s*1.2);
+  if (a === 'out') zoom(view.s/1.2);
+  if (a === 'actual') zoom(1);
+  if (a === 'remove') remove();
+  if (a === 'decompose') void decompose(selected);
+  if (a === 'delete-diagram') deleteDiagram();
+  if (a === 'reset-label') {
+    const edge = active().edges.find(e => e.id === selected);
+    if (edge?.labelOffset) mutate(() => { delete edge.labelOffset; });
+  }
+  if (a === 'reset-route') {
+    const edge = active().edges.find(e => e.id === selected);
+    if (edge?.waypoints) mutate(() => { delete edge.waypoints; });
+  }
+  if (a === 'grid') { grid = !grid; renderInspector(); renderToolbar(); renderScene(); }
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest('button');
+  if (b?.dataset.action) action(b.dataset.action);
+  if (b?.dataset.library) { void libraryAction(b.dataset.library); return; }
+  if (b?.dataset.diagram) {
+    if (b.closest('#diagrams') && (multiSelect || e.ctrlKey || e.metaKey || e.shiftKey)) {
+      selectLibraryRow(b.dataset.diagram,e);
+    } else {
+      rangeStart = b.dataset.diagram;
+      choose(b.dataset.diagram);
+    }
+  }
+  if (b?.dataset.toggle) {
+    const key = b.dataset.toggle;
+    if (collapsed.has(key)) collapsed.delete(key);
+    else collapsed.add(key);
+    localStorage.setItem('freestudio-collapsed',JSON.stringify([...collapsed]));
+    renderList();
+  }
+  if (b?.dataset.shape && active() && !sourceDirty()) {
+    if (mode === 'code') setMode('visual');
+    setTool('place');
+    placing = b.dataset.shape;
+  }
+});
+$('inspector').addEventListener('change', e => {
+  const input = e.target, key = input.dataset.field;
+  if (input.dataset.display === 'grid') { grid = input.checked; renderScene(); renderToolbar(); return; }
+  if (input.dataset.display === 'snap') { snap = input.checked; return; }
+  if (input.dataset.display === 'magnets') { magnets = input.checked; return; }
+  if (input.dataset.display === 'org-children') { moveOrgChildren = input.checked; return; }
+  if (!key || input.readOnly || !active()) return;
+  if (sourceDirty()) { toast('Сначала примените изменения JSON.'); renderInspector(); return; }
+  if (!input.checkValidity() || (input.type === 'number' && input.value === '') ||
+      ((key === 'title' || input.required) && !input.value.trim())) {
+    if (input.required) toast('У стрелки IDEF0 должна быть подпись.');
+    renderInspector(); return;
+  }
+  mutate(d => {
+    const target = ['title','folderId'].includes(key) ? d : [...d.nodes,...d.edges].find(item => item.id === selected);
+    if (key === 'w' || key === 'h') {
+      const size = {...target,[key]:Number(input.value)};
+      if (squareShape(target)) size.w = size.h = size[key];
+      resizeShape(target,size);
+      return;
+    }
+    const group = target.type && ['x','y'].includes(key) ? movingGroup(d,target) : null;
+    const before = target[key];
+    target[key] = input.type === 'number' ? Number(input.value) : input.required ? input.value.trim() : input.value;
+    if (key === 'folderId' && !target[key]) delete target[key];
+    if (group) translateGroup(group,key === 'x' ? target.x-before : 0,key === 'y' ? target.y-before : 0);
+    if (key === 'type' && d.notation === 'org') target.fill = types.org.shapes[target.type][3];
+    if (key === 'kind' && d.notation === 'idef0') {
+      if (target.kind !== 'output' && d.nodes.some(n => n.id === target.to && n.type === 'activity')) {
+        target.toPort = { side:idefSide[target.kind], t:.5 };
+      }
+    }
+    if (key === 'kind' && d.notation === 'epc' && Object.hasOwn(epcRoleKinds,target.kind)) {
+      if (!target.label.trim() || epcRoleKinds[before] === target.label) target.label = epcRoleKinds[target.kind];
+    }
+  });
+});
+
+const point = e => {
+  const r = canvas.getBoundingClientRect();
+  return {x:e.clientX-r.left,y:e.clientY-r.top};
+};
+const align = n => snap ? Math.round(n/18)*18 : Math.round(n);
+const world = p => ({ x:(p.x-view.x)/view.s, y:(p.y-view.y)/view.s });
+const clamp = (n,min,max) => Math.min(max,Math.max(min,n));
+function alignNode(n, position, free) {
+  const result = {}, found = [];
+  const peers = active().nodes.filter(other => other.id !== n.id &&
+    (n.type === 'lane' ? other.type === 'lane' : other.type !== 'lane'));
+  for (const [axis,size,opposite,span] of [['x','w','y','h'],['y','h','x','w']]) {
+    let best;
+    if (magnets && !free) for (const other of peers) {
+      const anchors = [[0,0],[.5,.5],[1,1],[0,1],[1,0]];
+      for (const [own,theirs] of anchors) {
+        const line = other[axis]+theirs*other[size];
+        const target = line-own*n[size];
+        const distance = Math.abs(position[axis]-target)*view.s;
+        if (distance > 8 || (best && distance >= best.distance)) continue;
+        best = { target,line,distance,other };
+      }
+    }
+    result[axis] = clamp(best ? best.target : free ? Math.round(position[axis]) : align(position[axis]),-100000,100000);
+    if (best) found.push({ axis, opposite, span, line:best.line, other:best.other });
+  }
+  guides = found.map(({axis,opposite,span,line,other}) => ({
+    axis,line,
+    start:Math.min(other[opposite],result[opposite])-12,
+    end:Math.max(other[opposite]+other[span],result[opposite]+n[span])+12,
+  }));
+  return result;
+}
+function linkCandidate(p, role = null, exclude = null) {
+  const d = active(), idef = d.notation === 'idef0';
+  const gap = 13/view.s;
+  for (const n of [...d.nodes].reverse()) {
+    if (n.id === exclude || n.type === 'lane' ||
+        (n.type === 'boundary' && d.edges.some(e => e.to === n.id || e.from === n.id))) continue;
+    if (p.x < n.x-gap || p.x > n.x+n.w+gap || p.y < n.y-gap || p.y > n.y+n.h+gap) continue;
+    const ports = portSides.flatMap(side => portStops(n,side).map(t => {
+      const port = {side,t};
+      const xy = portPoint(n,port);
+      const endRole = idef && n.type === 'activity' ? side === 'right' ? 'from' : 'to' : role;
+      return {port,xy,role:endRole,distance:Math.hypot(p.x-xy[0],p.y-xy[1])*view.s};
+    })).sort((a,b) => a.distance-b.distance);
+    const compatible = ports.filter(port => !role || port.role === role);
+    const closest = compatible[0];
+    if (!closest) continue;
+    return {node:n,...closest,ports:compatible,ready:closest.distance <= 13};
+  }
+  if (idef) {
+    const f = bounds(d);
+    for (const side of portSides) {
+      const endRole = side === 'right' ? 'to' : 'from';
+      if (role && endRole !== role) continue;
+      const t = clamp(side === 'left' || side === 'right' ? (p.y-f.y)/(f.h-f.footer) : (p.x-f.x)/f.w,0,1);
+      const xy = framePoint(f,side,t);
+      if (Math.hypot(p.x-xy[0],p.y-xy[1]) > gap) continue;
+      return {xy,port:{side:oppositeSide[side]},free:{frame:side,t},role:endRole,ports:[],ready:true};
+    }
+  }
+  return null;
+}
+const otherEnd = name => name === 'from' ? 'to' : 'from';
+function freeCandidate(p, anchor) {
+  const side = oppositeSide[anchor.port.side];
+  const x = clamp(p.x,-100000,100000), y = clamp(p.y,-100000,100000);
+  return {xy:[x,y],port:{side},free:{x,y,side},role:otherEnd(anchor.role),ports:[],ready:true};
+}
+function applyEnd(edge,name,target) {
+  edge[name] = target.node?.id ?? null;
+  delete edge[name+'Port'];
+  delete edge[name+'Free'];
+  if (target.node) edge[name+'Port'] = target.port;
+  else edge[name+'Free'] = target.free;
+}
+function flowKind(edge) {
+  if (edge.toFree?.frame === 'right') return 'output';
+  return idefKind[edge.toPort?.side] ?? idefKind[edge.fromFree?.frame] ?? edge.kind ?? 'output';
+}
+function retarget(ended,target) {
+  const d = active(), edge = d.edges.find(e => e.id === ended.edgeId);
+  if (!edge || !target) return;
+  const old = edge[ended.end];
+  mutate(diagram => {
+    applyEnd(edge,ended.end,target);
+    edge.kind = flowKind(edge);
+    if (old && old !== edge[ended.end] && !diagram.edges.some(e => e.from === old || e.to === old)) {
+      diagram.nodes = diagram.nodes.filter(n => n.id !== old || n.type !== 'boundary');
+    }
+  });
+}
+function isRoleLink(d,from,to) {
+  const a = d.nodes.find(n => n.id === from)?.type, b = d.nodes.find(n => n.id === to)?.type;
+  return (a === 'role' && b === 'function') || (a === 'function' && b === 'role');
+}
+function targetAt(p, anchor, role, exclude) {
+  const target = linkCandidate(p,role,exclude);
+  if (target?.ready) return target;
+  const inside = active().nodes.some(n => n.type !== 'lane' && n.type !== 'boundary' &&
+    p.x >= n.x && p.x <= n.x+n.w && p.y >= n.y && p.y <= n.y+n.h);
+  return active().notation === 'idef0' && !inside ? freeCandidate(p,anchor) : null;
+}
+function laneContents(d,node) {
+  if (node.type !== 'lane') return [];
+  return d.nodes.filter(n => n.id !== node.id && n.x >= node.x && n.y >= node.y &&
+    n.x+n.w <= node.x+node.w && n.y+n.h <= node.y+node.h)
+    .map(n => ({node:n,x:n.x,y:n.y}));
+}
+function movingGroup(d,node) {
+  if (d.notation !== 'org' || !moveOrgChildren) return {nodes:laneContents(d,node),routes:[]};
+  const ids = new Set([node.id]), children = new Map();
+  for (const edge of d.edges) {
+    if (edge.kind !== 'hierarchy') continue;
+    const siblings = children.get(edge.from) ?? [];
+    siblings.push(edge.to);
+    children.set(edge.from,siblings);
+  }
+  for (const id of ids) for (const child of children.get(id) ?? []) ids.add(child);
+  return {
+    nodes:d.nodes.filter(n => n.id !== node.id && ids.has(n.id)).map(node => ({node,x:node.x,y:node.y})),
+    routes:d.edges.filter(e => e.waypoints && ids.has(e.from) && ids.has(e.to)).map(edge => ({edge,points:edge.waypoints})),
+  };
+}
+function translateGroup({nodes,routes},dx,dy) {
+  translateContents(nodes,dx,dy);
+  for (const {edge,points} of routes) {
+    edge.waypoints = points.map(({x,y}) => ({x:clamp(x+dx,-waypointLimit,waypointLimit),y:clamp(y+dy,-waypointLimit,waypointLimit)}));
+  }
+}
+function translateContents(items,dx,dy) {
+  for (const item of items) {
+    item.node.x = clamp(item.x+dx,-100000,100000);
+    item.node.y = clamp(item.y+dy,-100000,100000);
+  }
+}
+function squareShape(n) {
+  return ['start','intermediate','end','exclusive','parallel','xor','and','or'].includes(n.type);
+}
+function resizeShape(node,{x,y,w,h}) {
+  Object.assign(node,{x,y,w,h});
+}
+function resizeBox(gesture,p,free) {
+  const {box,corner,node} = gesture;
+  const west = corner.endsWith('w'), north = corner.startsWith('n');
+  const dx = (p.x-gesture.p.x)/view.s, dy = (p.y-gesture.p.y)/view.s;
+  const delta = n => free ? Math.round(n) : align(n);
+  let w = clamp(box.w+delta(west ? -dx : dx),20,4000);
+  let h = clamp(box.h+delta(north ? -dy : dy),20,4000);
+  if (squareShape(node)) w = h = Math.abs(dx) >= Math.abs(dy) ? w : h;
+  return {x:clamp(west ? box.x+box.w-w : box.x,-100000,100000),
+    y:clamp(north ? box.y+box.h-h : box.y,-100000,100000),w,h};
+}
+function canvasOverlay() {
+  let html = guides.map(({axis,line,start,end}) => axis === 'x' ?
+    `<path d="M${line} ${start}V${end}" stroke="#d550a2" stroke-width="1" vector-effect="non-scaling-stroke"/>` :
+    `<path d="M${start} ${line}H${end}" stroke="#d550a2" stroke-width="1" vector-effect="non-scaling-stroke"/>`).join('');
+  const dot = ([x,y],size,fill) => `<circle cx="${x}" cy="${y}" r="${size/view.s}" fill="${fill}" stroke="#4355d4" stroke-width="1.5" vector-effect="non-scaling-stroke"/>`;
+  const idef = active().notation === 'idef0';
+  const edge = active().edges.find(e => e.id === selected);
+  const origin = drag?.end ? drag.anchor : linkFrom;
+  if (origin && pointer) {
+    const target = hover?.ready ? hover : freeCandidate(pointer,origin);
+    const [a,b] = origin.role === 'to' ? [target,origin] : [origin,target];
+    const points = orthogonal(a.xy,b.xy,a.port.side,b.port.side);
+    html += `<path d="${idef ? roundedPath(points) : linePath(points)}" fill="none" stroke="#4355d4" vector-effect="non-scaling-stroke" stroke-width="2" marker-end="url(#${idef?'idef-arrow':'arrow'})"/>`;
+    html += dot(origin.xy,4,'#4355d4');
+  }
+  if (hover && (tool === 'link' || drag?.end)) {
+    html += hover.ports.map(p => dot(p.xy,3,'#fff')).join('');
+    if (hover.ready) html += dot(hover.xy,5,origin ? '#4355d4' : '#fff');
+  }
+  let handles = '';
+  const node = active().nodes.find(n => n.id === selected);
+  if (node && tool === 'select' && !drag?.node && !drag?.sheet && !drag?.resize) {
+    const radius = 4/view.s;
+    for (const [corner,x,y] of [['nw',node.x,node.y],['ne',node.x+node.w,node.y],['sw',node.x,node.y+node.h],['se',node.x+node.w,node.y+node.h]]) {
+      handles += `<g class="resize-handle" data-resize="${corner}"><rect x="${x-2*radius}" y="${y-2*radius}" width="${4*radius}" height="${4*radius}" fill="transparent"/><rect x="${x-radius}" y="${y-radius}" width="${2*radius}" height="${2*radius}" fill="#fff" stroke="#4355d4" vector-effect="non-scaling-stroke" pointer-events="none"/></g>`;
+    }
+  }
+  if (edge && tool === 'select' && (idef || active().notation === 'org')) {
+    const {points} = idef ? idefGeometry(active(),edge) : orgGeometry(active(),edge);
+    handles += points.slice(1).map(([x,y],i) => {
+      const [px,py] = points[i];
+      if (x === px && y === py) return '';
+      return `<path class="segment-handle" data-segment="${i}" data-axis="${x === px ? 'x' : 'y'}" d="M${px} ${py}L${x} ${y}" vector-effect="non-scaling-stroke"/>`;
+    }).join('');
+    handles += points.map(([x,y]) => `<circle class="segment-corner" cx="${x}" cy="${y}" r="${3.5/view.s}" vector-effect="non-scaling-stroke"/>`).join('');
+  }
+  if (edge && idef && tool === 'select' && !drag?.end) {
+    const geometry = idefGeometry(active(),edge);
+    handles += ['from','to'].map(end => {
+      const [x,y] = geometry[end].xy;
+      return `<g class="arrow-handle" data-end="${end}"><circle cx="${x}" cy="${y}" r="${10/view.s}" fill="transparent"/>${dot([x,y],5,'#fff')}</g>`;
+    }).join('');
+  }
+  return `<g pointer-events="none">${html}</g>${handles}`;
+}
+function finishLink(origin,target) {
+  const d = active(), id = uid(), idef = d.notation === 'idef0';
+  if (!target || origin.node?.id && origin.node.id === target.node?.id) return;
+  let [from,to] = origin.role === 'to' ? [target,origin] : [origin,target];
+  const epcRole = d.notation === 'epc' && isRoleLink(d,from.node?.id,to.node?.id);
+  if (epcRole && to.node.type === 'role') [from,to] = [to,from];
+  if (idef && from.node?.type === 'boundary' && to.node?.type === 'boundary') return;
+  const edge = {id,kind:Object.keys(edgeKinds[d.notation])[0],label:''};
+  applyEnd(edge,'from',from); applyEnd(edge,'to',to);
+  if (idef) {
+    delete edge.kind;
+    edge.kind = flowKind(edge);
+  }
+  const create = label => {
+    selected = id;
+    setTool('select');
+    mutate(diagram => diagram.edges.push({...edge,label}));
+    canvas.focus();
+  };
+  if (epcRole) {
+    modal('Связь исполнителя',`<form id="role-form"><label class="field"><span>Тип связи</span>
+      <select id="role-kind" autofocus>${Object.entries(epcRoleKinds).map(([id,label]) => `<option value="${id}">${label}</option>`).join('')}</select>
+      </label><div class="dialog-actions"><button class="button primary" type="submit">Создать связь</button></div></form>`);
+    $('role-form').onsubmit = e => {
+      e.preventDefault();
+      if (active() !== d || !d.nodes.includes(from.node) || !d.nodes.includes(to.node)) { dialog.close(); return; }
+      edge.kind = $('role-kind').value;
+      dialog.close();
+      create(epcRoleKinds[edge.kind]);
+    };
+    return;
+  }
+  if (!idef) { create(''); return; }
+  const boundary = [from.node,to.node].find(n => n?.type === 'boundary');
+  const initialLabel = boundary?.label === types.idef0.shapes.boundary[0] ? '' : boundary?.label ?? '';
+  modal('Стрелка IDEF0',`<form id="flow-form"><p>${edgeKinds.idef0[edge.kind]}</p>${field('flow-label','Подпись',initialLabel,
+    'text','id="flow-label" maxlength="120" required autofocus')}<div class="dialog-actions"><button class="button primary" type="submit">Создать стрелку</button></div></form>`);
+  const input = $('flow-label');
+  input.select();
+  input.oninput = () => input.setCustomValidity('');
+  $('flow-form').onsubmit = e => {
+    e.preventDefault();
+    const label = input.value.trim();
+    if (!label) {
+      input.setCustomValidity('Введите подпись стрелки.');
+      input.reportValidity();
+      return;
+    }
+    if (active() !== d || (from.node && !d.nodes.includes(from.node)) ||
+        (to.node && !d.nodes.includes(to.node))) { dialog.close(); return; }
+    dialog.close();
+    create(label);
+  };
+}
+function add(type, p) {
+  const d = active();
+  if (!Object.hasOwn(types[d.notation].shapes,type)) return;
+  if (type === 'activity' && idefPage(d) === 'A-0' && d.nodes.some(n => n.type === 'activity')) {
+    toast('На листе A-0 один блок. Откройте его декомпозицию для добавления операций.');
+    return;
+  }
+  const code = type === 'activity' ? nextIdefCode(d) : '';
+  const n = makeNode(d.notation,type,types[d.notation].shapes[type][0],0,0,uid(),code);
+  const position = world(p);
+  if (type === 'lane') {
+    const lane = d.nodes.filter(n => n.type === 'lane').sort((a,b) =>
+      Math.abs(position.y-a.y-a.h/2)-Math.abs(position.y-b.y-b.h/2))[0];
+    if (lane) { n.w = lane.w; n.h = lane.h; }
+  }
+  Object.assign(n,alignNode(n,{x:position.x-n.w/2,y:position.y-n.h/2}));
+  guides = [];
+  setTool('select');
+  selected = n.id;
+  mutate(d => d.nodes.push(n));
+}
+$('palette').addEventListener('dragstart', e => {
+  if (active() && mode === 'visual' && e.target.dataset.shape) {
+    e.dataTransfer.setData('application/freestudio-shape',e.target.dataset.shape);
+    e.dataTransfer.effectAllowed = 'copy';
+  } else e.preventDefault();
+});
+canvas.addEventListener('dragover', e => {
+  if (e.dataTransfer.types.includes('application/freestudio-shape')) e.preventDefault();
+});
+canvas.addEventListener('drop', e => {
+  e.preventDefault();
+  const type = e.dataTransfer.getData('application/freestudio-shape');
+  if (active() && type) add(type,point(e));
+});
+canvas.addEventListener('pointerdown', e => {
+  if (!active() || e.target.closest('button') || ![0,1].includes(e.button)) return;
+  e.preventDefault(); canvas.focus();
+  const p = point(e), n = e.target.closest('[data-node]')?.dataset.node;
+  const edge = e.target.closest('[data-edge]')?.dataset.edge;
+  const end = e.target.closest('[data-end]')?.dataset.end;
+  const corner = e.target.closest('[data-resize]')?.dataset.resize;
+  const edgeLabel = e.target.closest('[data-edge-label]');
+  const segment = e.target.closest('[data-segment]');
+  if (tool === 'pan' || spacePan || e.button === 1) {
+    drag = { p, x:view.x, y:view.y };
+  } else if (tool === 'place') {
+    add(placing,p); return;
+  } else if (tool === 'link') {
+    pointer = world(p);
+    if (linkFrom) {
+      const from = linkFrom;
+      const target = targetAt(pointer,from,from.role ? otherEnd(from.role) : null,from.node?.id);
+      setTool('link');
+      if (target) finishLink(from,target);
+      return;
+    }
+    const candidate = linkCandidate(pointer);
+    linkFrom = candidate?.ready ? candidate : null;
+    hover = null;
+    if (!linkFrom) { renderToolbar(); renderScene(); return; }
+    drag = { p, link:true };
+  } else if (segment) {
+    const connection = active().edges.find(e => e.id === selected);
+    const geometry = active().notation === 'idef0' ? idefGeometry(active(),connection) : orgGeometry(active(),connection);
+    drag = {p,segment:Number(segment.dataset.segment),axis:segment.dataset.axis,geometry,connection,
+      originalWaypoints:connection.waypoints,previous:clone(active())};
+  } else if (corner) {
+    const node = active().nodes.find(n => n.id === selected);
+    drag = {p,resize:true,node,corner,box:{x:node.x,y:node.y,w:node.w,h:node.h},previous:clone(active())};
+  } else if (edgeLabel) {
+    const connection = active().edges.find(item => item.id === edge);
+    selected = edge;
+    drag = {p,label:connection,offset:connection.labelOffset ?? {x:0,y:0},previous:clone(active())};
+    renderInspector();
+  } else if (end) {
+    const connection = active().edges.find(e => e.id === selected);
+    const fixed = otherEnd(end);
+    const anchor = idefGeometry(active(),connection)[fixed];
+    drag = {p,end,edgeId:connection.id,exclude:connection[fixed],anchor:{xy:anchor.xy,port:{side:anchor.side},role:fixed}};
+  } else if (e.target.closest('[data-frame-handle]')) {
+    const d = active(), previous = clone(d);
+    drag = {p,previous,sheet:true,origin:d.frameOrigin ?? idefSheet,
+      group:{nodes:d.nodes.map(node => ({node,x:node.x,y:node.y})),
+        routes:d.edges.filter(e => e.waypoints).map(edge => ({edge,points:edge.waypoints}))},
+      loose:d.edges.flatMap(edge => [edge.fromFree,edge.toFree]).filter(free => free && !free.frame)
+        .map(free => ({node:free,x:free.x,y:free.y})),
+    };
+  } else {
+    selected = n || edge || null;
+    renderInspector(); renderScene();
+    if (!n) return;
+    const node = active().nodes.find(item => item.id === n);
+    drag = { p, x:node.x, y:node.y, node, group:movingGroup(active(),node), previous:clone(active()) };
+  }
+  renderToolbar(); renderScene();
+  canvas.setPointerCapture(e.pointerId);
+});
+canvas.addEventListener('pointermove', e => {
+  if (!active()) return;
+  const p = point(e);
+  if ((tool === 'link' && (!drag || drag.link)) || drag?.end) {
+    pointer = world(p);
+    hover = linkCandidate(pointer,drag?.end ?? (linkFrom?.role ? otherEnd(linkFrom.role) : null),drag?.exclude ?? linkFrom?.node?.id);
+    if (drag && Math.hypot(p.x-drag.p.x,p.y-drag.p.y) >= 3) drag.moved = true;
+    renderScene();
+    return;
+  }
+  if (!drag) return;
+  const dx = p.x-drag.p.x, dy = p.y-drag.p.y;
+  if (!drag.moved && Math.hypot(dx,dy) < 3) return;
+  drag.moved = true;
+  if (drag.connection) {
+    const {axis,geometry,segment,connection,originalWaypoints} = drag;
+    const dimension = axis === 'x' ? 0 : 1;
+    const initial = geometry.points[segment][dimension];
+    const delta = (axis === 'x' ? dx : dy)/view.s;
+    const shift = e.altKey ? Math.round(delta) : align(delta);
+    const coordinate = clamp(initial+shift,-waypointLimit,waypointLimit);
+    if (coordinate === initial) {
+      if (originalWaypoints) connection.waypoints = originalWaypoints;
+      else delete connection.waypoints;
+    } else {
+      const points = moveOrgSegment(geometry.points,segment,coordinate);
+      if (points.length-2 <= maxWaypoints) {
+        connection.waypoints = points.slice(1,-1).map(([x,y]) => ({x,y}));
+      }
+    }
+  } else if (drag.resize) {
+    resizeShape(drag.node,resizeBox(drag,p,e.altKey));
+  } else if (drag.label) {
+    drag.label.labelOffset = {
+      x:clamp(Math.round(drag.offset.x+dx/view.s),-100000,100000),
+      y:clamp(Math.round(drag.offset.y+dy/view.s),-100000,100000),
+    };
+  } else if (drag.node) {
+    Object.assign(drag.node,alignNode(drag.node,{ x:drag.x+dx/view.s, y:drag.y+dy/view.s },e.altKey));
+    translateGroup(drag.group,drag.node.x-drag.x,drag.node.y-drag.y);
+  } else if (drag.sheet) {
+    const x = clamp(drag.origin.x+dx/view.s,-100000,100000), y = clamp(drag.origin.y+dy/view.s,-100000,100000);
+    active().frameOrigin = {x,y};
+    translateGroup(drag.group,x-drag.origin.x,y-drag.origin.y);
+    translateContents(drag.loose,x-drag.origin.x,y-drag.origin.y);
+  } else { view.x = drag.x+dx; view.y = drag.y+dy; }
+  renderScene();
+});
+canvas.addEventListener('pointerup', e => {
+  const ended = drag;
+  drag = null;
+  guides = [];
+  if (ended?.link && ended.moved && linkFrom) {
+    const from = linkFrom;
+    const target = targetAt(world(point(e)),from,from.role ? otherEnd(from.role) : null,from.node?.id);
+    setTool('link');
+    if (target) finishLink(from,target);
+  } else if (ended?.end) {
+    const target = ended.moved && targetAt(world(point(e)),ended.anchor,ended.end,ended.exclude);
+    hover = pointer = null;
+    if (target) retarget(ended,target);
+    renderScene();
+  } else if ((ended?.node || ended?.sheet || ended?.label || ended?.connection) && ended.moved) {
+    if (active().notation === 'org' && ended.connection?.waypoints && ended.connection.waypoints !== ended.originalWaypoints) {
+      ended.connection.fromPort ??= ended.geometry.from;
+      ended.connection.toPort ??= ended.geometry.to;
+    }
+    previousTap = null;
+    commit(ended.previous);
+    renderScene();
+  } else if (ended?.node && !ended.resize) {
+    const now = performance.now(), id = ended.node.id;
+    renderScene();
+    if (previousTap?.id === id && now-previousTap.time < 450) {
+      previousTap = null;
+      if (active().notation === 'idef0' && ended.node.type === 'activity') void decompose(id);
+      else document.querySelector('#inspector textarea')?.focus();
+    } else previousTap = { id,time:now };
+  } else if (ended?.resize) renderScene();
+});
+canvas.addEventListener('pointercancel', () => {
+  if (drag?.previous) documents.get(activeId).diagram = drag.previous;
+  drag = null;
+  guides = [];
+  linkFrom = hover = pointer = null;
+  render();
+});
+canvas.addEventListener('pointerleave', () => {
+  if (tool === 'link' && !drag) { hover = pointer = null; renderScene(); }
+});
+canvas.addEventListener('wheel', e => {
+  if (!active()) return;
+  e.preventDefault(); const p = point(e);
+  zoom(view.s * Math.exp(-e.deltaY*.0018),p.x,p.y);
+}, { passive:false });
+document.addEventListener('keydown', e => {
+  if (dialog.open || e.target.matches('input,textarea,select') || drag) return;
+  if (e.target.closest('#library')) {
+    const mod = e.ctrlKey || e.metaKey;
+    const actions = {KeyC:'copy',KeyX:'cut',KeyV:'paste',KeyD:'duplicate',KeyA:'all'};
+    const action = mod ? actions[e.code] : {Delete:'delete',Escape:'clear'}[e.code];
+    if (action) { e.preventDefault(); void libraryAction(action); return; }
+  }
+  if (!active() || mode === 'code') return;
+  const key = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey;
+  if (mod && ['KeyZ','KeyY'].includes(e.code)) {
+    e.preventDefault(); history(e.code === 'KeyY' || e.shiftKey ? 'redo' : 'undo'); return;
+  }
+  if (mod || e.altKey) return;
+  const shortcuts = {KeyV:'select',KeyH:'pan',KeyL:'link',KeyF:'fit',KeyG:'grid',Escape:'select',Delete:'remove'};
+  if (shortcuts[e.code]) { e.preventDefault(); action(shortcuts[e.code]); return; }
+  if (key === ' ' && !e.target.closest('button')) {
+    e.preventDefault(); spacePan = true; canvas.classList.add('space-pan'); return;
+  }
+  if (key === '+' || key === '=') { e.preventDefault(); action('in'); return; }
+  if (key === '-') { e.preventDefault(); action('out'); return; }
+  if (key === '0') { e.preventDefault(); action('actual'); return; }
+  const shifts = {arrowleft:[-1,0],arrowright:[1,0],arrowup:[0,-1],arrowdown:[0,1]};
+  if (Object.hasOwn(shifts,key)) {
+    const n = active().nodes.find(n => n.id === selected);
+    if (!n) return;
+    e.preventDefault();
+    const [dx,dy] = shifts[key], step = e.shiftKey ? 10 : 1;
+    mutate(() => {
+      const group = movingGroup(active(),n), x = n.x, y = n.y;
+      n.x = clamp(n.x+dx*step,-100000,100000);
+      n.y = clamp(n.y+dy*step,-100000,100000);
+      translateGroup(group,n.x-x,n.y-y);
+    });
+  }
+});
+function releaseSpace() {
+  spacePan = false; canvas.classList.remove('space-pan');
+}
+document.addEventListener('keyup', e => { if (e.code === 'Space') releaseSpace(); });
+window.addEventListener('blur',releaseSpace);
+$('visual-tab').onclick = () => setMode('visual');
+$('code-tab').onclick = () => { if (mode !== 'code' && active()) setMode('code'); };
+const sourceInput = $('source'), sourceStatus = $('source-status'), gutter = $('source-gutter');
+const sourceLineHeight = 22, sourcePadding = 12;
+let sourceIssue, sourceLineCount = 1, sourceTimer;
+function renderSourceGutter() {
+  const first = Math.max(0,Math.floor((sourceInput.scrollTop-sourcePadding)/sourceLineHeight));
+  const last = Math.min(sourceLineCount,first+Math.ceil(sourceInput.clientHeight/sourceLineHeight)+2);
+  const numbers = [];
+  for (let i=first;i<last;i++) numbers.push(`<span class="${sourceIssue?.line === i+1 ? 'error-line' : ''}"
+    style="top:${sourcePadding+i*sourceLineHeight-sourceInput.scrollTop}px">${i+1}</span>`);
+  gutter.innerHTML = numbers.join('');
+  const y = sourcePadding+((sourceIssue?.line ?? 1)-1)*sourceLineHeight-sourceInput.scrollTop;
+  sourceInput.style.setProperty('--error-top',y+'px');
+  sourceInput.classList.toggle('source-error-line',!!sourceIssue && y+sourceLineHeight > 0 && y < sourceInput.clientHeight);
+}
+function showSourceIssue(issue,message = '') {
+  sourceIssue = issue;
+  sourceInput.setAttribute('aria-invalid',String(!!issue));
+  sourceStatus.classList.toggle('source-error',!!issue);
+  sourceStatus.replaceChildren();
+  if (issue) {
+    const jump = document.createElement('button');
+    jump.type = 'button';
+    jump.textContent = describeDiagnostic(issue);
+    jump.title = 'Перейти к ошибке';
+    jump.onclick = focusSourceIssue;
+    sourceStatus.append(jump);
+  } else sourceStatus.textContent = message;
+  renderSourceGutter();
+}
+function focusSourceIssue() {
+  if (!sourceIssue) return;
+  sourceInput.focus({preventScroll:true});
+  sourceInput.setSelectionRange(sourceIssue.start,sourceIssue.end);
+  const y = sourcePadding+(sourceIssue.line-1)*sourceLineHeight;
+  if (y < sourceInput.scrollTop || y+sourceLineHeight > sourceInput.scrollTop+sourceInput.clientHeight) {
+    sourceInput.scrollTop = Math.max(0,y-sourceInput.clientHeight/3);
+  }
+  renderSourceGutter();
+}
+function analyseSource() {
+  const result = inspectSource(sourceInput.value,activeId);
+  if (result.error) return result;
+  const d = result.diagram;
+  if (JSON.stringify(d.parent) !== JSON.stringify(active().parent)) return {error:sourceDiagnostic(sourceInput.value,'parent',
+    'Ссылка на родительский блок задаётся при декомпозиции.')};
+  if (d.folderId && !folders.some(f => f.id === d.folderId)) return {error:sourceDiagnostic(sourceInput.value,'folderId',
+    'Папка не найдена. Выберите существующую папку в свойствах диаграммы.')};
+  return result;
+}
+function resetSource() {
+  clearTimeout(sourceTimer);
+  sourceInput.value = sourceText();
+  sourceInput.scrollTop = sourceInput.scrollLeft = 0;
+  sourceLineCount = sourceInput.value.split('\n').length;
+  showSourceIssue(null);
+}
+sourceInput.addEventListener('scroll',renderSourceGutter);
+new ResizeObserver(renderSourceGutter).observe(sourceInput);
+sourceInput.addEventListener('input',() => {
+  sourceLineCount = sourceInput.value.split('\n').length;
+  renderSourceGutter();
+  clearTimeout(sourceTimer);
+  sourceTimer = setTimeout(() => {
+    if (mode === 'code' && active()) showSourceIssue(analyseSource().error);
+  },150);
+});
+$('apply').onclick = () => {
+  clearTimeout(sourceTimer);
+  const {diagram:d,error} = analyseSource();
+  if (error) { showSourceIssue(error); focusSourceIssue(); return; }
+  if (!preservesChildren(d)) {
+    showSourceIssue(sourceDiagnostic(sourceInput.value,'nodes','Схема содержит дочерние листы. Сохраните их родительские блоки и коды.'));
+    focusSourceIssue();
+    return;
+  }
+  const before = clone(active());
+  documents.get(activeId).diagram = d;
+  selected = null;
+  commit(before);
+  resetSource();
+  showSourceIssue(null,'Изменения применены.');
+};
+$('apply').insertAdjacentHTML('beforebegin','<button type="button" class="button" id="reset-source">Сбросить</button>');
+$('reset-source').onclick = resetSource;
+
+function modal(title, content) {
+  $('dialog-body').innerHTML = `<div class="dialog-head"><h2>${title}</h2><button class="icon-button" id="close-modal" type="button" aria-label="Закрыть">${icon('close')}</button></div>${content}`;
+  $('close-modal').onclick = () => dialog.close();
+  dialog.showModal();
+}
+function selectTargetFolder(id) {
+  const visited = new Set();
+  let d = documents.get(id)?.diagram;
+  while (d?.parent && !visited.has(d.id)) {
+    visited.add(d.id);
+    d = documents.get(d.parent.diagramId)?.diagram;
+  }
+  return d?.folderId ?? '';
+}
+function libraryBatch(body) {
+  return request('/api/diagrams/batch',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+}
+const libraryIds = () => multiSelect ? [...librarySelection] :
+  [document.activeElement?.dataset.diagram ?? activeId].filter(id => documents.has(id));
+async function settledBranches(ids) {
+  const branch = collectBranches(workspaceDiagrams(),ids);
+  if (!branch.length) throw new Error('В списке нет выбранных диаграмм.');
+  await Promise.all(branch.map(d => flush(d.id)));
+  if (branch.some(d => pending.has(d.id))) throw new Error('Сначала сохраните изменения в выбранных диаграммах.');
+  return branch;
+}
+const revisionsOf = diagrams => Object.fromEntries(diagrams.map(d => [d.id,documents.get(d.id)?.revision]));
+function clearLibrarySelection() {
+  multiSelect = false;
+  librarySelection.clear();
+  rangeStart = null;
+}
+async function libraryAction(action) {
+  if (libraryBusy) return;
+  if (action === 'toggle' || action === 'clear') {
+    if (multiSelect || action === 'clear') clearLibrarySelection();
+    else multiSelect = true;
+    renderList();
+    $('library-tools').querySelector('[data-library=toggle]')?.focus({preventScroll:true});
+    return;
+  }
+  if (action === 'all') {
+    multiSelect = true;
+    for (const btn of $('diagrams').querySelectorAll('[data-diagram]')) librarySelection.add(btn.dataset.diagram);
+    renderList();
+    $('library-tools').querySelector('[data-library=toggle]')?.focus({preventScroll:true});
+    return;
+  }
+  if (sourceDirty()) { toast('Сначала примените изменения JSON.'); return; }
+  const ids = libraryIds();
+  if (action === 'delete') { deleteDiagram(ids); return; }
+  if (action !== 'paste' && !ids.length) return;
+  if (action === 'paste' && !diagramClipboard) return;
+  libraryBusy = true;
+  renderLibraryTools();
+  try {
+    if (action === 'copy' || action === 'cut') {
+      const branch = collectBranches(workspaceDiagrams(),ids);
+      if (!branch.length) return;
+      pasteFolder = selectTargetFolder(ids[0]);
+      diagramClipboard = action === 'copy' ? {mode:'copy',diagrams:clone(branch)} : {mode:'cut',ids};
+      toast(action === 'copy' ? `Скопировано диаграмм: ${branch.length}` : 'Диаграммы переместятся при вставке.');
+    } else {
+      let payload;
+      if (action === 'duplicate') {
+        await settledBranches(ids);
+        payload = {action,ids};
+      } else if (diagramClipboard.mode === 'copy') {
+        payload = {action:'paste-copy',diagrams:diagramClipboard.diagrams,folderId:pasteFolder || null};
+      } else {
+        const cut = diagramClipboard.ids;
+        const branch = await settledBranches(cut);
+        payload = {action:'paste-cut',ids:cut,revisions:revisionsOf(branch),folderId:pasteFolder || null};
+      }
+      const {rows} = await libraryBatch(payload);
+      refreshVersion++;
+      for (const row of rows) {
+        documents.set(row.diagram.id,row);
+        if (row.diagram.folderId) collapsed.delete('folder-'+row.diagram.folderId);
+      }
+      if (payload.action === 'paste-cut') diagramClipboard = null;
+      clearLibrarySelection();
+      const first = rows.find(row => !row.diagram.parent)?.diagram.id ?? rows[0]?.diagram.id;
+      if (first && first !== activeId) choose(first);
+      else render();
+      toast(payload.action === 'paste-cut' ? 'Диаграммы перемещены.' : `Создано копий: ${rows.length}`);
+    }
+  } catch (error) {
+    toast(error.message);
+    void refresh().catch(() => {});
+  } finally {
+    libraryBusy = false;
+    renderList();
+    $('library-tools').querySelector('[data-library=toggle]')?.focus({preventScroll:true});
+  }
+}
+$('library-tools').addEventListener('change',e => {
+  if (e.target.id === 'paste-folder') pasteFolder = e.target.value;
+});
+function deleteDiagram(ids = [activeId]) {
+  if (!ids.length || libraryBusy) return;
+  if (sourceDirty()) { toast('Сначала примените изменения JSON.'); return; }
+  const branch = collectBranches(workspaceDiagrams(),ids);
+  if (!branch.length) return;
+  const chosen = branch.filter(d => ids.includes(d.id));
+  const descendants = branch.length-chosen.length;
+  const summary = chosen.length === 1 ? `«${esc(chosen[0].title)}» будет удалена из хранилища.` :
+    `Из хранилища будут удалены выбранные диаграммы (${chosen.length}).`;
+  modal(chosen.length === 1 ? 'Удалить диаграмму?' : 'Удалить диаграммы?',`<p>${summary}${descendants ? ` Дочерние диаграммы тоже будут удалены (${descendants}).` : ''}</p>
+    <div class="dialog-actions"><button type="button" class="button" id="cancel-diagram-delete">Отмена</button>
+    <button type="button" class="button danger" id="confirm-diagram-delete">Удалить</button></div>`);
+  $('cancel-diagram-delete').onclick = () => dialog.close();
+  $('confirm-diagram-delete').onclick = async e => {
+    e.currentTarget.disabled = true;
+    libraryBusy = true;
+    try {
+      const confirmed = await settledBranches(ids);
+      if (confirmed.length !== branch.length || confirmed.some(d => !branch.some(old => old.id === d.id))) throw new Error('Состав ветки изменился. Проверьте выбор перед удалением.');
+      const current = active();
+      const result = await libraryBatch({action:'delete',ids,revisions:revisionsOf(confirmed)});
+      refreshVersion++;
+      for (const id of result.ids) documents.delete(id);
+      if (diagramClipboard?.mode === 'cut' && diagramClipboard.ids.some(id => result.ids.includes(id))) diagramClipboard = null;
+      dialog.close();
+      clearLibrarySelection();
+      if (!active()) {
+        activeId = null; mode = 'visual';
+        const next = documents.get(current?.parent?.diagramId)?.diagram.id ?? documents.keys().next().value;
+        if (next) choose(next);
+        else render();
+      } else render();
+    } catch (error) {
+      dialog.close(); toast(error.message);
+      void refresh().catch(() => {});
+    } finally {
+      libraryBusy = false;
+      renderList();
+    }
+  };
+}
+$('new-folder').onclick = () => {
+  modal('Новая папка',`<form id="folder-form">${field('folder-title','Название','','text','id="folder-title" required maxlength="100" autofocus')}
+    <div class="dialog-actions"><button type="submit" class="button primary">Создать</button></div></form>`);
+  $('folder-form').onsubmit = async e => {
+    e.preventDefault();
+    const title = $('folder-title').value.trim();
+    if (!title) return;
+    const submit = e.submitter ?? e.currentTarget.querySelector('button');
+    submit.disabled = true;
+    try {
+      const folder = await request('/api/folders',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({title})});
+      refreshVersion++;
+      if (!folders.some(item => item.id === folder.id)) folders.push(folder);
+      dialog.close(); renderList(); renderInspector();
+    } catch (error) { toast(error.message); submit.disabled = false; }
+  };
+};
+const diagramNav = $('diagrams');
+const diagramMime = 'application/freestudio-diagram';
+diagramNav.addEventListener('dragstart', e => {
+  const row = e.target.closest('[data-diagram]');
+  if (!row?.draggable || (row.dataset.diagram === activeId && sourceDirty())) { e.preventDefault(); return; }
+  e.dataTransfer.setData(diagramMime,row.dataset.diagram);
+  e.dataTransfer.effectAllowed = 'move';
+});
+diagramNav.addEventListener('dragover', e => {
+  const target = e.target.closest('[data-folder]');
+  if (!target || !e.dataTransfer.types.includes(diagramMime)) return;
+  e.preventDefault(); e.dataTransfer.dropEffect = 'move';
+  diagramNav.querySelector('.drop-hover')?.classList.remove('drop-hover');
+  target.classList.add('drop-hover');
+});
+diagramNav.addEventListener('dragleave', e => {
+  const target = e.target.closest('[data-folder]');
+  if (target && !target.contains(e.relatedTarget)) target.classList.remove('drop-hover');
+});
+diagramNav.addEventListener('dragend', () => diagramNav.querySelector('.drop-hover')?.classList.remove('drop-hover'));
+diagramNav.addEventListener('drop', e => {
+  const target = e.target.closest('[data-folder]');
+  const d = documents.get(e.dataTransfer.getData(diagramMime))?.diagram;
+  if (!target || !d || d.parent) return;
+  e.preventDefault();
+  const folderId = target.dataset.folder;
+  if (folderId) {
+    d.folderId = folderId;
+    collapsed.delete('folder-'+folderId);
+    localStorage.setItem('freestudio-collapsed',JSON.stringify([...collapsed]));
+  } else delete d.folderId;
+  persist(d);
+  if (activeId === d.id) render();
+  else renderList();
+});
+function download(body, name, mime) {
+  const url = URL.createObjectURL(new Blob([body], {type:mime}));
+  const a = document.createElement('a');
+  a.href = url; a.download = name;
+  a.click(); setTimeout(() => URL.revokeObjectURL(url),2000);
+}
+$('export').onclick = () => {
+  if (!active()) return;
+  modal('Экспорт диаграммы','<p>SVG для документов и презентаций, JSON для повторного редактирования.</p><div class="dialog-actions"><button type="button" class="button" id="json-download">Скачать JSON</button><button type="button" class="button primary" id="svg-download">Скачать SVG</button></div>');
+  const d = active(), name = d.title.replace(/[<>:"/\\|?*\x00-\x1f]/g,'-');
+  $('json-download').onclick = () => { download(sourceText(),name+'.json','application/json'); dialog.close(); };
+  $('svg-download').onclick = () => { download(toSVG(d),name+'.svg','image/svg+xml'); dialog.close(); };
+};
+$('new').onclick = () => {
+  if (sourceDirty()) { toast('Сначала примените изменения JSON.'); return; }
+  modal('Новая диаграмма',`<form id="create-form">${field('new-title','Название','','text','id="new-title" required maxlength="160" placeholder="Например, схема отдела"')}
+    <label class="field"><span>Нотация</span><select id="new-type">${Object.entries(types).map(([id,t]) => `<option value="${id}">${t.label}</option>`).join('')}</select></label>
+    <label class="switch">Заполнить примером<input type="checkbox" id="with-example"></label>
+    <div class="dialog-actions"><button class="button primary" type="submit">Создать</button></div></form>`);
+  $('create-form').onsubmit = e => {
+    e.preventDefault();
+    const title = $('new-title').value.trim();
+    if (!title) return;
+    const d = example($('new-type').value);
+    d.title = title;
+    if (!$('with-example').checked) { d.nodes = []; d.edges = []; }
+    documents.set(d.id,{diagram:d,revision:0});
+    persist(d); dialog.close(); choose(d.id);
+  };
+};
+$('mcp-open').onclick = async () => {
+  modal('Подключение MCP','<p>Сервер MCP позволяет читать, создавать и обновлять схемы в локальном хранилище. Оставьте веб-сервер запущенным и добавьте конфигурацию в MCP-клиент.</p><pre id="mcp-config">Загрузка…</pre><div class="dialog-actions"><button type="button" class="button primary" id="mcp-copy" disabled>Скопировать конфигурацию</button></div>');
+  const output = $('mcp-config'), copy = $('mcp-copy');
+  try {
+    const config = await request('/api/mcp');
+    output.textContent = JSON.stringify(config,null,2);
+    copy.disabled = false;
+    copy.onclick = async () => {
+      try { await navigator.clipboard.writeText(output.textContent); toast('Конфигурация скопирована'); }
+      catch { toast('Выделите конфигурацию и скопируйте её вручную.'); }
+    };
+  } catch (error) { output.textContent = error.message; }
+};
+$('help').onclick = () => {
+  modal('Работа со схемами',
+    '<ul><li>Перетащите фигуру из палитры. Розовые линии показывают выравнивание. Alt отключает привязки при переносе.</li><li>Нажмите L и протяните связь между фиксированными точками контура.</li><li>В оргструктуре и IDEF0 выделите связь и перетащите отрезок между углами. Концы останутся на блоках или на рамке.</li><li>В IDEF0 тяните стрелку от любой стороны блока или от края рамки. Правая сторона блока — выход, левая — вход, верхняя — управление, нижняя — механизм. Введите подпись.</li><li>Выберите стрелку IDEF0 и перетащите любой конец. Двойной щелчок по блоку открывает декомпозицию со свободными стрелками у рамки.</li><li>V — выбор, H или пробел — рука, F — вписать, G — сетка, +/− — масштаб, 0 — 100%, Delete — удалить.</li><li>Стрелки сдвигают фигуру на 1, с Shift — на 10. Ctrl+Z — отменить, Ctrl+Shift+Z — повторить.</li></ul><div class="dialog-actions"><button type="button" class="button" id="import-json">Импорт JSON</button></div>');
+  $('import-json').onclick = () => $('import-file').click();
+};
+$('import-global').onclick = () => $('import-file').click();
+$('import-file').onchange = async e => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  if (sourceDirty()) { toast('Сначала примените изменения JSON.'); return; }
+  try {
+    if (file.size > 2000000) throw new Error('Файл слишком большой.');
+    const {diagram:d,error} = inspectSource(await file.text(),uid(),{importing:true});
+    if (error) throw new Error(describeDiagnostic(error));
+    documents.set(d.id,{diagram:d,revision:0});
+    persist(d);
+    if (dialog.open) dialog.close();
+    choose(d.id);
+  } catch (error) { toast(error.message); }
+};
+try {
+  await refresh();
+  saveStatus();
+} catch (error) {
+  toast('Не удалось загрузить диаграммы. ' + error.message);
+  render();
+}
+setInterval(() => { void refresh().catch(() => {}); }, 2500);
+$('save-state').onclick = () => {
+  for (const id of failures.keys()) void flush(id);
+};
+let previousCanvasWidth = canvas.clientWidth;
+new ResizeObserver(() => {
+  if (canvas.clientWidth > 0 && canvas.clientWidth !== previousCanvasWidth) {
+    previousCanvasWidth = canvas.clientWidth;
+    fit();
+  }
+}).observe(canvas);

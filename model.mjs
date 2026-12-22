@@ -1,0 +1,299 @@
+export const types = {
+  org: { label: 'Оргструктура', icon: 'org', color: '#5267d8', shapes: {
+    department: ['Подразделение', 120, 60, '#e8eef7'], position: ['Должность', 120, 60, '#ffffff'],
+  }},
+  bpmn: { label: 'BPMN', icon: 'flow', color: '#327ac0', shapes: {
+    task: ['Задача', 144, 66, '#e8eef7'], subprocess: ['Подпроцесс', 144, 66, '#e8eef7'], start: ['Старт', 36, 36, '#a0fb6d'], intermediate: ['Событие', 36, 36, '#fff890'], end: ['Конец', 36, 36, '#ff866e'], exclusive: ['Шлюз XOR', 52, 52, '#fff890'], parallel: ['Шлюз AND', 52, 52, '#fff890'], data: ['Данные', 42, 52, '#aebfd3'], lane: ['Дорожка', 640, 154, '#fdfdff'],
+  }},
+  epc: { label: 'EPC', icon: 'hex', color: '#2d986e', shapes: {
+    event: ['Событие', 164, 60, '#f4b9ed'], function: ['Функция', 164, 60, '#88fc7d'], xor: ['XOR', 38, 38, '#ececec'], and: ['AND', 38, 38, '#ececec'], or: ['OR', 38, 38, '#ececec'], role: ['Исполнитель', 140, 62, '#fffb8c'], document: ['Документ', 126, 62, '#aebfd3'], database: ['База данных', 126, 64, '#aebfd3'], system: ['ИТ-система', 126, 62, '#f5ae77'],
+  }},
+  idef0: { label: 'IDEF0', icon: 'box', color: '#b77644', shapes: {
+    activity: ['Функциональный блок', 164, 85, '#e8eef7'], boundary: ['Граница стрелки', 110, 30, '#ffffff'],
+  }},
+};
+export const epcRoleKinds = {
+  performs: 'выполняет',
+  informed_completion: 'д/б информирован о выполнении',
+  informed_exception: 'д/б информирован о нестандартном завершении',
+  reports_results: 'должен информировать о результатах выполнения',
+  technical_responsibility: 'отвечает за техническую часть',
+  it_responsibility: 'отвечает по ИТ за',
+  decides: 'принимает решение по',
+  assists: 'способствует при выполнении',
+  approves: 'утверждает результат',
+  consults: 'участвует в качестве консультанта',
+  owns: 'является владельцем',
+};
+export const edgeKinds = {
+  org: { hierarchy: 'Подчинение', functional: 'Функциональная связь' },
+  bpmn: { sequence: 'Поток управления', message: 'Поток сообщений', association: 'Ассоциация' },
+  epc: { sequence: 'Поток управления', association: 'Ассоциация', ...epcRoleKinds },
+  idef0: { input: 'Вход', control: 'Управление', output: 'Выход', mechanism: 'Механизм' },
+};
+export const uid = () => globalThis.crypto.randomUUID();
+export const portSides = ['left', 'right', 'top', 'bottom'];
+export const maxWaypoints = 256;
+export const waypointLimit = 110000;
+export const oppositeSide = {left:'right',right:'left',top:'bottom',bottom:'top'};
+export function portStops(node,side) {
+  const length = ['top','bottom'].includes(side) ? node.w : node.h;
+  const count = 1+2*Math.min(7,Math.floor(length/72));
+  return Array.from({length:count},(_,index) => (index+1)/(count+1));
+}
+export const permitsSize = v => Number.isFinite(v) && v >= 20 && v <= 4000;
+export const idefSheet = {x:9.19347,y:11.2102,w:814.696,h:567.733,footer:17.0079};
+export const idefKind = { left: 'input', top: 'control', bottom: 'mechanism' };
+export const idefSide = { input: 'left', control: 'top', mechanism: 'bottom', output: 'right' };
+const idefBaseCode = d => d.parent?.code ?? d.rootCode;
+export const idefPage = d => idefBaseCode(d) === undefined ? 'A-0' : 'A' + idefBaseCode(d);
+export function nextIdefCode(d) {
+  const base = idefBaseCode(d);
+  if (base === undefined) return '0';
+  const prefix = base === '0' ? '' : base + '.';
+  const existing = d.nodes.filter(n => n.type === 'activity').map(n => n.code);
+  let number = 1;
+  while (existing.includes(prefix + number)) number++;
+  return prefix + number;
+}
+export function decomposeDiagram(d, node) {
+  const child = {
+    id: uid(), notation: 'idef0', title: node.label.trim().slice(0,160) || 'Декомпозиция',
+    parent: { diagramId: d.id, nodeId: node.id, code: node.code },
+    nodes: [], edges: [],
+  };
+  const flows = { left:[],right:[],top:[],bottom:[] };
+  for (const edge of d.edges.filter(e => e.to === node.id || e.from === node.id)) {
+    const outgoing = edge.from === node.id;
+    const side = outgoing ? 'right' : idefSide[edge.kind] === 'right' ? 'left' : idefSide[edge.kind];
+    flows[side].push(edge.label);
+  }
+  const {x,y,w,h,footer} = idefSheet;
+  for (const [side,labels] of Object.entries(flows)) labels.forEach((label,index) => {
+    const t = (index+1)/(labels.length+1), outgoing = side === 'right';
+    const positions = { left:[x+120,y+(h-footer)*t], right:[x+w-120,y+(h-footer)*t],
+      top:[x+w*t,y+100], bottom:[x+w*t,y+h-footer-100] };
+    const [px,py] = positions[side];
+    const frame = { frame:side,t }, free = {x:px,y:py,side};
+    child.edges.push({
+      id:uid(), from:null, to:null, kind:outgoing ? 'output' : idefKind[side], label,
+      fromFree:outgoing ? free : frame, toFree:outgoing ? frame : free,
+    });
+  });
+  return child;
+}
+export function makeNode(notation, type, label, x, y, id = uid(), code = '') {
+  const [, w, h, fill] = types[notation].shapes[type];
+  return { id, type, label, x, y, w, h, fill, code };
+}
+export function example(notation) {
+  const nodes = [], edges = [];
+  const add = (id, type, label, x, y, code) => nodes.push(makeNode(notation, type, label, x, y, id, code));
+  const link = (from, to, kind = Object.keys(edgeKinds[notation])[0], label = '') =>
+    edges.push({ id: uid(), from, to, kind, label });
+  let title;
+  if (notation === 'org') {
+    title = 'Организационная структура';
+    add('director','position','Генеральный директор',307,85);
+    add('commercial','department','Коммерческий отдел',83,224);
+    add('operations','department','Операционный отдел',307,224);
+    add('finance','department','Финансовый отдел',531,224);
+    add('sales','position','Менеджер по продажам',83,357);
+    add('projects','position','Руководитель проектов',307,357);
+    add('accounting','position','Главный бухгалтер',531,357);
+    for (const id of ['commercial','operations','finance']) link('director',id);
+    link('commercial','sales'); link('operations','projects'); link('finance','accounting');
+  } else if (notation === 'bpmn') {
+    title = 'Согласование заявки';
+    add('lane1','lane','Инициатор',52,80); add('lane2','lane','Согласующий',52,234);
+    nodes[0].w = nodes[1].w = 696;
+    add('start','start','Старт',112,122); add('draft','task','Создать заявку',190,107);
+    add('review','task','Проверить заявку',352,274);
+    add('decision','exclusive','Одобрено?',539,281);
+    add('end','end','Готово',664,289); add('revise','task','Доработать',512,107);
+    link('start','draft'); link('draft','review'); link('review','decision');
+    link('decision','end','sequence','Да'); link('decision','revise','sequence','Нет'); link('revise','review');
+  } else if (notation === 'epc') {
+    title = 'Обработка обращения';
+    add('received','event','Обращение получено',318,48);
+    add('register','function','Зарегистрировать обращение',318,150);
+    add('operator','role','Специалист поддержки',560,150);
+    add('form','document','Карточка обращения',97,150);
+    add('registered','event','Обращение зарегистрировано',318,252);
+    add('resolve','function','Подготовить ответ',318,354);
+    add('closed','event','Ответ отправлен',318,456);
+    link('received','register'); link('register','registered'); link('registered','resolve'); link('resolve','closed');
+    link('operator','register','performs','выполняет'); link('register','form','association');
+  } else {
+    title = 'Исполнение заказа';
+    add('input','boundary','Заявка клиента',66,242);
+    add('policy','boundary','Регламент обработки',332,95);
+    add('action','activity','Обработать заказ',318,212,'0');
+    add('staff','boundary','Менеджер',332,393);
+    add('output','boundary','Подтверждённый заказ',598,242);
+    link('input','action','input','Заявка клиента'); link('policy','action','control','Регламент обработки');
+    link('action','output','output','Подтверждённый заказ'); link('staff','action','mechanism','Менеджер');
+  }
+  return { id: uid(), notation, title, nodes, edges };
+}
+
+export class DiagramError extends Error {
+  constructor(message,path = '') { super(message); this.path = path; }
+}
+function check(condition, message, path) { if (!condition) throw new DiagramError(message,path); }
+const str = (v, max) => typeof v === 'string' && v.length <= max;
+const key = (v) => typeof v === 'string' && /^[a-zA-Z0-9_-]{1,80}$/.test(v);
+const hierarchyCode = v => typeof v === 'string' && v.length <= 31 && /^\d+(\.\d+)*$/.test(v);
+export function collectBranches(diagrams, ids) {
+  const included = new Set(ids);
+  const children = new Map();
+  for (const diagram of diagrams) {
+    if (!diagram.parent) continue;
+    const siblings = children.get(diagram.parent.diagramId) ?? [];
+    siblings.push(diagram.id);
+    children.set(diagram.parent.diagramId,siblings);
+  }
+  for (const id of included) for (const child of children.get(id) ?? []) included.add(child);
+  return diagrams.filter(d => included.has(d.id));
+}
+export function detachDiagram(diagram) {
+  if (!diagram.parent) return;
+  diagram.rootCode = diagram.parent.code;
+  delete diagram.parent;
+}
+export function diagramDocument(diagram) {
+  const {id,nodes,edges,...fields} = diagram;
+  return {...fields,nodes:nodes.map(({fill,...node}) => node),edges};
+}
+export function validateDocument(document,id,compatibility = false) {
+  check(document && typeof document === 'object' && !Array.isArray(document), 'Ожидается объект диаграммы.');
+  if (!compatibility) {
+    check(!Object.hasOwn(document,'id'), 'ID диаграммы создаётся автоматически. Удалите поле id.', 'id');
+    if (Array.isArray(document.nodes)) document.nodes.forEach((node,index) => {
+      check(!node || !Object.hasOwn(node,'fill'), 'Заливка определяется типом фигуры. Удалите поле fill.', `nodes.${index}.fill`);
+    });
+  }
+  return validateDiagram({...document,id},compatibility);
+}
+export function validateDiagram(value, legacy = false) {
+  check(value && typeof value === 'object' && !Array.isArray(value), 'Ожидается объект диаграммы.');
+  check(key(value.id), 'Некорректный ID диаграммы.', 'id');
+  check(Object.hasOwn(types,value.notation), 'Укажите нотацию org, bpmn, epc или idef0.', 'notation');
+  check(str(value.title,160) && value.title.trim(), 'Название должно содержать от 1 до 160 символов.', 'title');
+  check(Array.isArray(value.nodes) && value.nodes.length <= 1000, 'Ожидается массив из не более 1000 фигур.', 'nodes');
+  check(Array.isArray(value.edges) && value.edges.length <= 3000, 'Ожидается массив из не более 3000 связей.', 'edges');
+  const claimed = new Set();
+  const unique = (id,path) => {
+    check(key(id), 'ID элемента должен содержать от 1 до 80 латинских букв, цифр, дефисов или подчёркиваний.', path);
+    check(!claimed.has(id), 'Этот ID уже занят другим элементом диаграммы.', path);
+    claimed.add(id);
+  };
+  const parent = value.notation === 'idef0' ? value.parent : undefined;
+  const folderId = !parent ? value.folderId ?? null : null;
+  check(folderId === null || key(folderId), 'Некорректный ID папки.', 'folderId');
+  const frameOrigin = value.notation === 'idef0' ? value.frameOrigin : undefined;
+  const rootCode = value.notation === 'idef0' && !parent ? value.rootCode : undefined;
+  if (rootCode !== undefined) check(hierarchyCode(rootCode), 'Некорректный код листа IDEF0.', 'rootCode');
+  const base = parent?.code ?? rootCode;
+  const oldOrg = legacy && value.notation === 'org' && value.nodes.some(n => ['manager','group'].includes(n?.type));
+  if (frameOrigin) check([frameOrigin.x,frameOrigin.y].every(v => Number.isFinite(v) && Math.abs(v) <= 100000), 'Некорректная позиция рамки.', 'frameOrigin');
+  if (parent) check(key(parent.diagramId) && parent.diagramId !== value.id && key(parent.nodeId) &&
+    hierarchyCode(parent.code), 'Некорректная ссылка на родительский блок.', 'parent');
+  const usedCodes = new Set();
+  const nodes = value.nodes.map((node,index) => {
+    const path = `nodes.${index}`;
+    check(node && typeof node === 'object' && !Array.isArray(node), 'Ожидается объект фигуры.', path);
+    let { id, type, label, x, y, w, h, code = '' } = node;
+    unique(id,path+'.id');
+    if (value.notation === 'org' && legacy) type = ({ manager:'position', group:'department' })[type] ?? type;
+    check(Object.hasOwn(types[value.notation].shapes, type), 'Неизвестный тип фигуры для этой нотации.', path+'.type');
+    for (const [field,coord] of Object.entries({x,y})) check(Number.isFinite(coord) && Math.abs(coord) <= 100000,
+      'Координата должна быть числом от −100000 до 100000.', path+'.'+field);
+    for (const [field,size] of Object.entries({w,h})) check(permitsSize(size),
+      'Размер должен быть числом от 20 до 4000.', path+'.'+field);
+    check(str(label,240), 'Подпись фигуры должна быть строкой до 240 символов.', path+'.label');
+    check(str(code,36), 'Код должен быть строкой до 36 символов.', path+'.code');
+    const fill = types[value.notation].shapes[type][3];
+    if (value.notation === 'org') {
+      const [, defaultWidth,defaultHeight,color] = types.org.shapes[type];
+      const width = oldOrg ? defaultWidth : w, height = oldOrg ? defaultHeight : h;
+      if (oldOrg) { x += (w-width)/2; y += (h-height)/2; }
+      return { id,type,label,x,y,w:width,h:height,fill:color,code:'' };
+    }
+    if (value.notation === 'idef0' && type === 'activity') {
+      if (legacy && base === undefined && (!/^\d+$/.test(code) || usedCodes.has(code))) {
+        let number = usedCodes.size;
+        while (usedCodes.has(String(number))) number++;
+        code = String(number);
+      }
+      const prefix = base && base !== '0' ? base + '.' : '';
+      check(!usedCodes.has(code) && (base !== undefined ? code.startsWith(prefix) && /^[1-9]\d*$/.test(code.slice(prefix.length)) :
+        /^\d+$/.test(code)), 'Код функционального блока не соответствует уровню IDEF0 или уже занят.', path+'.code');
+      usedCodes.add(code);
+    }
+    return { id, type, label, x, y, w, h, fill, code };
+  });
+  const ids = new Set(claimed);
+  const byId = new Map(nodes.map(n => [n.id,n]));
+  const edges = value.edges.map((edge,index) => {
+    const path = `edges.${index}`;
+    check(edge && typeof edge === 'object' && !Array.isArray(edge), 'Ожидается объект связи.', path);
+    let { id, from, to, kind, label = '', fromPort, toPort, fromFree, toFree, labelOffset, waypoints } = edge;
+    unique(id,path+'.id');
+    const idef = value.notation === 'idef0', endpoints = {};
+    for (const [name,nodeId,free] of [['from',from,fromFree],['to',to,toFree]]) {
+      if (ids.has(nodeId) && free === undefined) continue;
+      check(idef && nodeId === null && free, 'Конец связи должен ссылаться на существующую фигуру. Для свободного конца IDEF0 укажите null и ' + name + 'Free.', path+'.'+name);
+      if (free.frame !== undefined) {
+        check(portSides.includes(free.frame) && Number.isFinite(free.t) && free.t >= 0 && free.t <= 1, 'Некорректная точка рамки.', path+'.'+name+'Free');
+        endpoints[name+'Free'] = {frame:free.frame,t:free.t};
+      } else {
+        check([free.x,free.y].every(v => Number.isFinite(v) && Math.abs(v) <= 100000) && portSides.includes(free.side), 'Некорректный свободный конец.', path+'.'+name+'Free');
+        endpoints[name+'Free'] = {x:free.x,y:free.y,side:free.side};
+      }
+    }
+    check(from === null || from !== to, 'Связь должна соединять две разные фигуры.', path+'.to');
+    check(Object.hasOwn(edgeKinds[value.notation], kind), 'Неизвестный тип связи для этой нотации.', path+'.kind');
+    check(str(label,120), 'Подпись связи должна быть строкой до 120 символов.', path+'.label');
+    if (value.notation === 'epc') {
+      const endpoints = [byId.get(from)?.type,byId.get(to)?.type];
+      const roleLink = endpoints.includes('role') && endpoints.includes('function');
+      if (legacy && kind === 'association' && roleLink) {
+        kind = Object.keys(epcRoleKinds).find(key => epcRoleKinds[key] === label.trim()) ?? kind;
+      }
+      if (Object.hasOwn(epcRoleKinds,kind)) check(roleLink,'Тип связи исполнителя применяется между исполнителем и функцией.', path+'.kind');
+    }
+    if (value.notation === 'idef0') {
+      const a = byId.get(from), b = byId.get(to);
+      if (legacy && !label.trim()) label = (a?.type === 'boundary' ? a.label : b?.type === 'boundary' ? b.label : '').trim() || 'Поток ' + (index + 1);
+      check(label.trim(), 'У каждой стрелки IDEF0 должна быть подпись.', path+'.label');
+      check(a?.type !== 'boundary' || b?.type !== 'boundary', 'Стрелка IDEF0 должна соединяться с функциональным блоком.', path+'.to');
+      label = label.trim();
+    }
+    const ports = {};
+    for (const [name,port] of Object.entries({fromPort,toPort})) {
+      if (port === undefined) continue;
+      check(port && portSides.includes(port.side) && Number.isFinite(port.t) && port.t >= 0 && port.t <= 1, 'Укажите сторону порта и t от 0 до 1.', path+'.'+name);
+      ports[name] = { side:port.side, t:port.t };
+    }
+    if (idef && labelOffset !== undefined) check(labelOffset &&
+      [labelOffset.x,labelOffset.y].every(v => Number.isFinite(v) && Math.abs(v) <= 100000), 'Некорректное положение подписи стрелки.', path+'.labelOffset');
+    if (waypoints !== undefined) {
+      check((value.notation === 'org' || idef) && Array.isArray(waypoints) && waypoints.length <= maxWaypoints,
+        'Для оргструктуры и IDEF0 укажите массив из не более 256 углов.', path+'.waypoints');
+      for (const [i,point] of waypoints.entries()) {
+        check(point && [point.x,point.y].every(v => Number.isFinite(v) && Math.abs(v) <= waypointLimit),
+          'Некорректная координата угла связи.', path+`.waypoints.${i}`);
+        const previous = waypoints[i-1];
+        check(!previous || point.x === previous.x || point.y === previous.y, 'Отрезки ручного маршрута должны быть горизонтальными или вертикальными.', path+`.waypoints.${i}`);
+      }
+    }
+    return { id, from, to, kind, label, ...ports, ...endpoints,
+      ...(waypoints?.length ? {waypoints:waypoints.map(({x,y}) => ({x,y}))} : {}),
+      ...(idef && labelOffset ? {labelOffset:{x:labelOffset.x,y:labelOffset.y}} : {}) };
+  });
+  return { id: value.id, notation: value.notation, title: value.title, ...(folderId ? {folderId} : {}),
+    ...(frameOrigin ? {frameOrigin:{x:frameOrigin.x,y:frameOrigin.y}} : {}),
+    ...(rootCode !== undefined ? {rootCode} : {}),
+    ...(parent ? {parent:{diagramId:parent.diagramId,nodeId:parent.nodeId,code:parent.code}} : {}), nodes, edges };
+}

@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f7f8fc">
+  <title>FreeStudio — редактор диаграмм</title>
+  <link rel="icon" href="/mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.mjs"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><img src="/mark.svg" alt=""><span>Free<span>Studio</span></span></div>
+    <div class="top-divider"></div>
+    <div class="crumb"><span>Рабочее пространство</span><span id="crumb-arrow"></span><strong id="crumb"></strong></div>
+    <div class="top-actions">
+      <button class="button subtle" id="save-state" type="button" hidden>Повторить сохранение</button>
+      <button class="icon-button" id="theme" type="button" aria-label="Тёмная тема"></button>
+      <button class="button subtle" id="mcp-open" type="button"></button>
+      <button class="button subtle" id="import-global" type="button"></button>
+      <input id="import-file" type="file" accept=".json,application/json" hidden>
+      <button class="button primary" id="export" type="button"></button>
+    </div>
+  </header>
+  <main class="workspace">
+    <aside class="left-panel" aria-label="Диаграммы и фигуры">
+      <div class="pane-heading"><h2>Диаграммы</h2><div class="pane-actions"><button class="icon-button" id="new-folder" type="button" aria-label="Новая папка" title="Новая папка"></button><button class="icon-button plus" id="new" type="button" aria-label="Новая диаграмма" title="Новая диаграмма"></button></div></div>
+      <div class="library" id="library">
+        <div class="library-tools" id="library-tools"></div>
+        <nav id="diagrams" aria-label="Диаграммы"></nav>
+      </div>
+      <div class="palette-section">
+        <div class="pane-heading"><h2>Фигуры</h2><span id="palette-tag" class="tag"></span></div>
+        <div id="palette"></div>
+        <p class="hint">Перетащите фигуру на холст или нажмите, чтобы разместить её.</p>
+      </div>
+      <div class="left-footer"><button id="help" class="button subtle" type="button"></button></div>
+    </aside>
+    <section class="editor" aria-label="Редактор диаграммы">
+      <div class="editor-head">
+        <div class="title-row"><div><div class="notation" id="notation"></div><h1 id="diagram-title"></h1></div>
+          <div class="segmented" aria-label="Режим редактора">
+            <button type="button" id="visual-tab"></button><button type="button" id="code-tab"></button>
+          </div>
+        </div>
+        <div class="toolbar" id="toolbar" aria-label="Инструменты холста"></div>
+      </div>
+      <div id="canvas" class="canvas" tabindex="0" aria-label="Холст диаграммы">
+        <svg id="scene" xmlns="http://www.w3.org/2000/svg" aria-label="Графическая схема"></svg>
+        <div class="canvas-tools" id="canvas-tools"></div>
+        <div class="canvas-caption"><span class="live-dot"></span><span id="counts"></span></div>
+      </div>
+      <div id="source-panel" class="source-panel" hidden>
+        <div class="source-head"><span>diagram.json</span><button class="button primary" type="button" id="apply">Применить изменения</button></div>
+        <div class="source-layout">
+          <div id="source-gutter" aria-hidden="true"></div>
+          <textarea id="source" aria-label="Исходный код диаграммы" aria-describedby="source-status" spellcheck="false" wrap="off"></textarea>
+        </div>
+        <div id="source-status" role="status"></div>
+      </div>
+      <div class="statusbar"><span id="status-left"></span><span id="status-right"></span></div>
+    </section>
+    <aside class="right-panel" aria-label="Свойства">
+      <div class="pane-heading inspector-heading"><h2>Свойства</h2><span id="inspector-icon"></span></div>
+      <div id="inspector"></div>
+    </aside>
+  </main>
+  <dialog id="modal"><div class="dialog-body" id="dialog-body"></div></dialog>
+  <div class="toast" id="toast" role="status" hidden></div>
+</body>
+</html>
