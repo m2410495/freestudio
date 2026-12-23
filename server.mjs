@@ -66,6 +66,9 @@ function copyBranches(diagrams, folderId, preserveFolder) {
   return diagrams.map(original => {
     const diagram = structuredClone(original);
     diagram.id = ids.get(original.id);
+    for (const node of diagram.nodes) {
+      if (ids.has(node.processId)) node.processId = ids.get(node.processId);
+    }
     if (diagram.parent && ids.has(diagram.parent.diagramId)) {
       const {diagramId,nodeId,code} = diagram.parent;
       const parent = originals.get(diagramId);
@@ -226,16 +229,26 @@ createServer(async (request, response) => {
       if (request.headers['content-type']?.split(';')[0] !== 'application/json') {
         return json(response,415,{error:'Ожидается application/json.'});
       }
-      let diagram, revision;
+      let diagram, revision, newProcess;
       try {
         const body = await readJson(request);
         diagram = validateDiagram(body.diagram);
         revision = body.revision;
         if (diagram.id !== match[1] || !Number.isSafeInteger(revision) || revision < 0) throw new Error('Проверьте ID и версию диаграммы.');
+        if (body.newProcess !== undefined) {
+          newProcess = validateDiagram(body.newProcess);
+          if (diagram.notation !== 'epc' || newProcess.parent ||
+              !diagram.nodes.some(node => node.processId === newProcess.id)) {
+            throw new Error('Свяжите новый процесс с деятельностью EPC.');
+          }
+        }
       } catch (error) { return json(response,400,{error:error.message}); }
       return await serialize(async () => {
-        if (diagram.folderId && !folders.some(folder => folder.id === diagram.folderId)) {
+        if ([diagram.folderId,newProcess?.folderId].some(id => id && !folders.some(folder => folder.id === id))) {
           return json(response,409,{error:'Папка не найдена.'});
+        }
+        if (newProcess && documents.some(item => item.diagram.id === newProcess.id)) {
+          return json(response,409,{error:'Диаграмма процесса с этим ID уже существует.'});
         }
         const index = documents.findIndex(item => item.diagram.id === diagram.id);
         const previous = documents[index]?.revision ?? 0;
@@ -261,8 +274,10 @@ createServer(async (request, response) => {
         const next = documents.slice();
         if (index < 0) next.push(item);
         else next[index] = item;
+        const createdProcess = newProcess ? {diagram:newProcess,revision:1} : null;
+        if (createdProcess) next.push(createdProcess);
         await save(next);
-        return json(response,200,item);
+        return json(response,200,createdProcess ? {...item,createdProcess} : item);
       });
     }
     return json(response,404,{error:'Ресурс не найден.'});

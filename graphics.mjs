@@ -1,4 +1,4 @@
-import { epcRoleKinds, idefPage, idefSide, idefSheet, oppositeSide, portStops } from './model.mjs';
+import { epcRoleKinds, idefPage, idefSide, idefSheet, oppositeSide, portStops, processCaption } from './model.mjs';
 
 export const escape = (v) => String(v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
 const paths = {
@@ -52,16 +52,25 @@ function lines(label, x, y, width, max = 4) {
   if (all.length > max) items[max - 1] += '…';
   return `<text x="${x}" y="${y - (items.length - 1) * 7}" text-anchor="middle" dominant-baseline="central" fill="#222b3a" font-family="Segoe UI, Arial, sans-serif" font-size="13">${items.map((s,i) => `<tspan x="${x}" dy="${i ? 14 : 0}">${escape(s)}</tspan>`).join('')}</text>`;
 }
+const processFront = [[0,0],[.89,0],[.89,.89],[0,.89]];
+const processBack = [[.1,.11],[.91,.11],[1,.56],[.91,1],[.205,1],[.065,.42]];
+
 export function shape(n, active = false, glyph = false) {
   const { w, h, type, fill, label, code } = n;
   const mx = w/2, my = h/2;
   const org = ['department','position'].includes(type);
-  const border = active ? '#4355d4' : org || ['activity','role','function','database'].includes(type) ? '#000000' : '#55647b';
+  const border = active ? '#4355d4' : org || ['activity','process','role','function','database'].includes(type) ? '#000000' : '#55647b';
   const style = `fill="${fill}" stroke="${border}" stroke-width="${active ? 2 : 1.2}"`;
   const rect = (r = 0) => `<rect width="${w}" height="${h}" rx="${r}" ${style}/>`;
   const circle = (extra = '') => `<ellipse cx="${mx}" cy="${my}" rx="${mx}" ry="${my}" ${style} ${extra}/>`;
   let body = '', more = '', text = glyph ? '' : lines(label, mx, my, w - 24, Math.max(1, Math.floor((h - 8)/14)));
   switch (type) {
+    case 'process': {
+      const polygon = points => `<polygon points="${points.map(([x,y]) => `${w*x},${h*y}`).join(' ')}" ${style}/>`;
+      body = polygon(processBack) + polygon(processFront);
+      if (!glyph) text = lines(processCaption(label,code),w*.445,h*.445,w*.89-20,Math.max(1,Math.floor((h*.89-8)/14)));
+      break;
+    }
     case 'start': case 'intermediate': case 'end': case 'data':
       body = type === 'data' ? `<path d="M0 0H${w*.65}L${w} ${h*.3}V${h}H0Z M${w*.65} 0v${h*.3}H${w}" ${style}/>` : circle();
       if (type === 'end' || type === 'intermediate') more = `<ellipse cx="${mx}" cy="${my}" rx="${mx-3}" ry="${my-3}" fill="none" stroke="${border}" stroke-width="${type === 'end' ? 3 : 1}"/>`;
@@ -123,6 +132,21 @@ export function shape(n, active = false, glyph = false) {
 }
 export function portPoint(n, {side,t}) {
   t = portStops(n,side).reduce((best,stop) => Math.abs(stop-t) < Math.abs(best-t) ? stop : best);
+  if (n.type === 'process') {
+    const axis = side === 'top' || side === 'bottom' ? 0 : 1;
+    const cross = 1-axis;
+    const hits = [];
+    for (const polygon of [processFront,processBack]) {
+      polygon.forEach((start,i) => {
+        const end = polygon[(i+1)%polygon.length];
+        if (start[axis] === end[axis] || t < Math.min(start[axis],end[axis]) || t > Math.max(start[axis],end[axis])) return;
+        const fraction = (t-start[axis])/(end[axis]-start[axis]);
+        hits.push(start[cross]+fraction*(end[cross]-start[cross]));
+      });
+    }
+    const outline = side === 'left' || side === 'top' ? Math.min(...hits) : Math.max(...hits);
+    return axis === 0 ? [n.x+n.w*t,n.y+n.h*outline] : [n.x+n.w*outline,n.y+n.h*t];
+  }
   const across = t * 2 - 1;
   const radial = ['start','intermediate','end','xor','and','or','role'].includes(n.type) ?
     Math.sqrt(1-across**2) : ['exclusive','parallel'].includes(n.type) ? 1-Math.abs(across) : 1;
@@ -319,7 +343,8 @@ export function renderGraph(d, selected = null, linkFrom = null) {
       const aFirst = horizontal ? a.x+a.w/2 <= b.x+b.w/2 : a.y+a.h/2 <= b.y+b.h/2;
       const from = e.fromPort ?? centered(horizontal ? aFirst ? 'right' : 'left' : aFirst ? 'bottom' : 'top');
       const to = e.toPort ?? centered(horizontal ? aFirst ? 'left' : 'right' : aFirst ? 'top' : 'bottom');
-      points = e.fromPort || e.toPort ? orthogonal(portPoint(a,from),portPoint(b,to),from.side,to.side) : route(a,b,horizontal,e.kind);
+      points = e.fromPort || e.toPort || a.type === 'process' || b.type === 'process' ?
+        orthogonal(portPoint(a,from),portPoint(b,to),from.side,to.side) : route(a,b,horizontal,e.kind);
     }
     const path = idef ? roundedPath(points) : linePath(points);
     const dashed = e.kind === 'association' ? '2 4' : ['functional','message'].includes(e.kind) ? '6 4' : '';

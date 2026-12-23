@@ -6,7 +6,7 @@ export const types = {
     task: ['Задача', 144, 66, '#e8eef7'], subprocess: ['Подпроцесс', 144, 66, '#e8eef7'], start: ['Старт', 36, 36, '#a0fb6d'], intermediate: ['Событие', 36, 36, '#fff890'], end: ['Конец', 36, 36, '#ff866e'], exclusive: ['Шлюз XOR', 52, 52, '#fff890'], parallel: ['Шлюз AND', 52, 52, '#fff890'], data: ['Данные', 42, 52, '#aebfd3'], lane: ['Дорожка', 640, 154, '#fdfdff'],
   }},
   epc: { label: 'EPC', icon: 'hex', color: '#2d986e', shapes: {
-    event: ['Событие', 164, 60, '#f4b9ed'], function: ['Функция', 164, 60, '#88fc7d'], xor: ['XOR', 38, 38, '#ececec'], and: ['AND', 38, 38, '#ececec'], or: ['OR', 38, 38, '#ececec'], role: ['Исполнитель', 140, 62, '#fffb8c'], document: ['Документ', 126, 62, '#aebfd3'], database: ['База данных', 126, 64, '#aebfd3'], system: ['ИТ-система', 126, 62, '#f5ae77'],
+    event: ['Событие', 164, 60, '#f4b9ed'], function: ['Функция', 164, 60, '#88fc7d'], process: ['Деятельность', 194, 130, '#ffffff'], xor: ['XOR', 38, 38, '#ececec'], and: ['AND', 38, 38, '#ececec'], or: ['OR', 38, 38, '#ececec'], role: ['Исполнитель', 140, 62, '#fffb8c'], document: ['Документ', 126, 62, '#aebfd3'], database: ['База данных', 126, 64, '#aebfd3'], system: ['ИТ-система', 126, 62, '#f5ae77'],
   }},
   idef0: { label: 'IDEF0', icon: 'box', color: '#b77644', shapes: {
     activity: ['Функциональный блок', 164, 85, '#e8eef7'], boundary: ['Граница стрелки', 110, 30, '#ffffff'],
@@ -47,6 +47,8 @@ export const idefKind = { left: 'input', top: 'control', bottom: 'mechanism' };
 export const idefSide = { input: 'left', control: 'top', mechanism: 'bottom', output: 'right' };
 const idefBaseCode = d => d.parent?.code ?? d.rootCode;
 export const idefPage = d => idefBaseCode(d) === undefined ? 'A-0' : 'A' + idefBaseCode(d);
+export const processCode = d => d.notation === 'idef0' ? 'A' + (idefBaseCode(d) ?? '0') : d.code ?? '';
+export const processCaption = (label,code) => [code,label].filter(Boolean).join(' ');
 export function nextIdefCode(d) {
   const base = idefBaseCode(d);
   if (base === undefined) return '0';
@@ -180,6 +182,8 @@ export function validateDiagram(value, legacy = false) {
   check(key(value.id), 'Некорректный ID диаграммы.', 'id');
   check(Object.hasOwn(types,value.notation), 'Укажите нотацию org, bpmn, epc или idef0.', 'notation');
   check(str(value.title,160) && value.title.trim(), 'Название должно содержать от 1 до 160 символов.', 'title');
+  const diagramCode = value.notation === 'idef0' ? undefined : value.code;
+  if (diagramCode !== undefined) check(str(diagramCode,36), 'Код процесса должен быть строкой до 36 символов.', 'code');
   check(Array.isArray(value.nodes) && value.nodes.length <= 1000, 'Ожидается массив из не более 1000 фигур.', 'nodes');
   check(Array.isArray(value.edges) && value.edges.length <= 3000, 'Ожидается массив из не более 3000 связей.', 'edges');
   const claimed = new Set();
@@ -213,6 +217,9 @@ export function validateDiagram(value, legacy = false) {
       'Размер должен быть числом от 20 до 4000.', path+'.'+field);
     check(str(label,240), 'Подпись фигуры должна быть строкой до 240 символов.', path+'.label');
     check(str(code,36), 'Код должен быть строкой до 36 символов.', path+'.code');
+    const processId = type === 'process' ? node.processId : undefined;
+    if (processId !== undefined) check(key(processId) && processId !== value.id,
+      'Укажите ID другой диаграммы.', path+'.processId');
     const fill = types[value.notation].shapes[type][3];
     if (value.notation === 'org') {
       const [, defaultWidth,defaultHeight,color] = types.org.shapes[type];
@@ -231,7 +238,7 @@ export function validateDiagram(value, legacy = false) {
         /^\d+$/.test(code)), 'Код функционального блока не соответствует уровню IDEF0 или уже занят.', path+'.code');
       usedCodes.add(code);
     }
-    return { id, type, label, x, y, w, h, fill, code };
+    return { id, type, label, x, y, w, h, fill, code, ...(processId ? {processId} : {}) };
   });
   const ids = new Set(claimed);
   const byId = new Map(nodes.map(n => [n.id,n]));
@@ -292,7 +299,8 @@ export function validateDiagram(value, legacy = false) {
       ...(waypoints?.length ? {waypoints:waypoints.map(({x,y}) => ({x,y}))} : {}),
       ...(idef && labelOffset ? {labelOffset:{x:labelOffset.x,y:labelOffset.y}} : {}) };
   });
-  return { id: value.id, notation: value.notation, title: value.title, ...(folderId ? {folderId} : {}),
+  return { id: value.id, notation: value.notation, title: value.title, ...(diagramCode ? {code:diagramCode} : {}),
+    ...(folderId ? {folderId} : {}),
     ...(frameOrigin ? {frameOrigin:{x:frameOrigin.x,y:frameOrigin.y}} : {}),
     ...(rootCode !== undefined ? {rootCode} : {}),
     ...(parent ? {parent:{diagramId:parent.diagramId,nodeId:parent.nodeId,code:parent.code}} : {}), nodes, edges };
