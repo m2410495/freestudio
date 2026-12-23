@@ -49,7 +49,7 @@
       <div id="canvas" class="canvas" tabindex="0" aria-label="Холст диаграммы">
         <svg id="scene" xmlns="http://www.w3.org/2000/svg" aria-label="Графическая схема"></svg>
         <div class="canvas-tools" id="canvas-tools"></div>
-        <div class="canvas-caption"><span class="live-dot"></span><span id="counts"></span></div>
+        <button type="button" class="canvas-caption" id="diagram-stats" aria-label="Статистика диаграммы" aria-haspopup="dialog" title="Полная статистика диаграммы" hidden><span class="live-dot"></span><span id="counts"></span><span id="count-types"></span><span id="counts-more" aria-hidden="true"></span></button>
       </div>
       <div id="source-panel" class="source-panel" hidden>
         <div class="source-head"><span>diagram.json</span><button class="button primary" type="button" id="apply">Применить изменения</button></div>

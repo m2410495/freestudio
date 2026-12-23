@@ -148,7 +148,7 @@ async function readJson(request) {
 }
 createServer(async (request, response) => {
   response.setHeader('X-Content-Type-Options', 'nosniff');
-  response.setHeader('Content-Security-Policy', "default-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'");
+  response.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'");
   if (!permitsRequest(request)) {
     return json(response,403,{error:'Используйте адрес FreeStudio, на котором запущен сервер.'});
   }

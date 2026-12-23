@@ -239,11 +239,11 @@ export function framePoint(f,side,t) {
   return {left:[f.x,f.y+(f.h-f.footer)*t],right:[f.x+f.w,f.y+(f.h-f.footer)*t],
     top:[f.x+f.w*t,f.y],bottom:[f.x+f.w*t,f.y+f.h-f.footer]}[side];
 }
-function sheet(d,f) {
+function sheet(d,f,transparent = false) {
   const {x,y,w,h,footer} = f, foot = y+h-footer, scale = w/idefSheet.w;
   const node = 125.507*scale, title = 615.488*scale, textY = foot+footer*.71;
   return `<g font-family="Calibri, Arial, sans-serif" font-size="${12*scale}" fill="#0e4a65">
-    <rect x="${x}" y="${y}" width="${w}" height="${h}" fill="#fff" stroke="#0e4a65" stroke-width=".5"/>
+    <rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${transparent ? 'none' : '#fff'}" stroke="#0e4a65" stroke-width=".5"/>
     <path data-frame-handle="true" d="M${x} ${foot}h${w}v${footer}h-${w}Z" fill="#e8eef7" stroke="#0e4a65" stroke-width=".5"/>
     <path d="M${x+node} ${foot}v${footer} M${x+node+title} ${foot}v${footer}" stroke="#0e4a65" stroke-width=".5"/>
     <g pointer-events="none">
@@ -344,7 +344,19 @@ function labelPosition(points, offset) {
   const [[x1,y1],[x2,y2]] = segment;
   return [(x1+x2)/2+(offset?.x ?? 0),(y1+y2)/2-7+(offset?.y ?? 0)];
 }
-export function renderGraph(d, selected = null, linkFrom = null) {
+function edgePoints(d,e,byId,frame) {
+  if (d.notation === 'idef0') return idefGeometry(d,e,byId,frame).points;
+  if (d.notation === 'org') return orgGeometry(d,e,byId).points;
+  const a=byId.get(e.from), b=byId.get(e.to);
+  const horizontal = d.notation === 'bpmn' || (d.notation === 'epc' && (e.kind === 'association' || Object.hasOwn(epcRoleKinds,e.kind)));
+  const aFirst = horizontal ? a.x+a.w/2 <= b.x+b.w/2 : a.y+a.h/2 <= b.y+b.h/2;
+  const from = e.fromPort ?? centered(horizontal ? aFirst ? 'right' : 'left' : aFirst ? 'bottom' : 'top');
+  const to = e.toPort ?? centered(horizontal ? aFirst ? 'left' : 'right' : aFirst ? 'top' : 'bottom');
+  return e.fromPort || e.toPort || a.type === 'process' || b.type === 'process' ?
+    orthogonal(portPoint(a,from),portPoint(b,to),from.side,to.side) : route(a,b,horizontal,e.kind);
+}
+const edgeLabel = (d,e) => e.label || (d.notation === 'epc' ? epcRoleKinds[e.kind] : '') || '';
+export function renderGraph(d, selected = null, linkFrom = null, transparent = false) {
   const byId = new Map(d.nodes.map(n => [n.id,n]));
   const idef = d.notation === 'idef0';
   const frame = idef ? idefFrame(d) : null;
@@ -355,32 +367,21 @@ export function renderGraph(d, selected = null, linkFrom = null) {
     return `<g class="node" data-node="${n.id}" data-type="${n.type}" transform="translate(${n.x} ${n.y})">${shape(drawing, n.id === selected || n.id === linkFrom)}${n.id === selected ? `<rect x="-4" y="-4" width="${n.w+8}" height="${n.h+8}" fill="none" stroke="#7788e8" stroke-dasharray="3 3" pointer-events="none"/>` : ''}</g>`;
   };
   const edge = (e) => {
-    let points;
-    if (idef) points = idefGeometry(d,e,byId,frame).points;
-    else if (d.notation === 'org') points = orgGeometry(d,e,byId).points;
-    else {
-      const a=byId.get(e.from), b=byId.get(e.to);
-      const horizontal = d.notation === 'bpmn' || (d.notation === 'epc' && (e.kind === 'association' || Object.hasOwn(epcRoleKinds,e.kind)));
-      const aFirst = horizontal ? a.x+a.w/2 <= b.x+b.w/2 : a.y+a.h/2 <= b.y+b.h/2;
-      const from = e.fromPort ?? centered(horizontal ? aFirst ? 'right' : 'left' : aFirst ? 'bottom' : 'top');
-      const to = e.toPort ?? centered(horizontal ? aFirst ? 'left' : 'right' : aFirst ? 'top' : 'bottom');
-      points = e.fromPort || e.toPort || a.type === 'process' || b.type === 'process' ?
-        orthogonal(portPoint(a,from),portPoint(b,to),from.side,to.side) : route(a,b,horizontal,e.kind);
-    }
+    const points = edgePoints(d,e,byId,frame);
     const path = idef ? roundedPath(points) : linePath(points);
     const dashed = e.kind === 'association' ? '2 4' : ['functional','message'].includes(e.kind) ? '6 4' : '';
     const roleLink = d.notation === 'epc' && Object.hasOwn(epcRoleKinds,e.kind);
     const marker = d.notation === 'org' || e.kind === 'association' || roleLink ? '' : ` marker-end="url(#${idef ? 'idef-arrow' : e.kind === 'message' ? 'open-arrow' : 'arrow'})"`;
     const [x,y] = labelPosition(points,e.labelOffset);
     const stroke = selected === e.id ? '#4355d4' : idef ? '#4677bf' : d.notation === 'org' || roleLink ? '#000000' : '#536176';
-    const label = e.label || (roleLink ? epcRoleKinds[e.kind] : '');
+    const label = edgeLabel(d,e);
     return `<g class="edge" data-edge="${e.id}"><path d="${path}" fill="none" stroke="transparent" stroke-width="13"/><path d="${path}" fill="none" stroke="${stroke}" stroke-width="${selected === e.id ? 2.4 : idef ? .95 : 1.25}" stroke-dasharray="${dashed}"${marker}/>${label ? `<text ${idef ? 'data-edge-label="true"' : ''} x="${x}" y="${y}" text-anchor="middle" font-family="Arial" font-size="11" fill="#000" paint-order="stroke" stroke="#fff" stroke-width="4">${escape(label)}</text>` : ''}</g>`;
   };
   const edges = d.edges.map(edge).join('');
   const groups = d.nodes.filter(n => n.type === 'vadGroup').sort((a,b) => b.w*b.h-a.w*a.h);
   const containers = [...d.nodes.filter(n => n.type === 'lane'),...groups].map(node).join('');
   const nodes = d.nodes.filter(n => n.type !== 'lane' && n.type !== 'vadGroup').map(node).join('');
-  return defs + (frame ? sheet(d,frame) : '') + containers + (idef ? nodes+edges : edges+nodes);
+  return defs + (frame ? sheet(d,frame,transparent) : '') + containers + (idef ? nodes+edges : edges+nodes);
 }
 function nodeBounds(d) {
   if (!d.nodes.length) return { x: 0, y: 0, w: 800, h: 540 };
@@ -401,20 +402,39 @@ export function bounds(d) {
   }
   return {x,y,w:right-x,h:bottom-y};
 }
-export function toSVG(d) {
+export function exportBounds(d) {
   let {x,y,w,h} = bounds(d);
-  if (d.notation === 'idef0') {
-    const byId = new Map(d.nodes.map(n => [n.id,n])), frame = idefFrame(d);
-    let right = x+w, bottom = y+h;
-    for (const e of d.edges.filter(e => e.labelOffset || e.waypoints?.length)) {
-      const {points} = idefGeometry(d,e,byId,frame);
-      const [lx,ly] = labelPosition(points,e.labelOffset), halfWidth = e.label.length*3.7+6;
-      x = Math.min(x,lx-halfWidth,...points.map(p => p[0]-8));
-      y = Math.min(y,ly-14,...points.map(p => p[1]-8));
-      right = Math.max(right,lx+halfWidth,...points.map(p => p[0]+8));
-      bottom = Math.max(bottom,ly+5,...points.map(p => p[1]+8));
+  const idef = d.notation === 'idef0', byId = new Map(d.nodes.map(n => [n.id,n]));
+  const frame = idef ? idefFrame(d) : null;
+  let right = x+w, bottom = y+h;
+  const include = (left,top,r,b) => {
+    x = Math.min(x,left); y = Math.min(y,top);
+    right = Math.max(right,r); bottom = Math.max(bottom,b);
+  };
+  if (idef) {
+    include(frame.x-1,frame.y-1,frame.x+frame.w+1,frame.y+frame.h+1);
+    const connected = new Set(d.edges.flatMap(e => [e.from,e.to]));
+    for (const n of d.nodes.filter(n => n.type !== 'boundary' || !connected.has(n.id))) {
+      include(n.x-8,n.y-8,n.x+n.w+8,n.y+n.h+8);
     }
-    w = right-x; h = bottom-y;
   }
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="${x} ${y} ${w} ${h}"><title>${escape(d.title)}</title><rect x="${x}" y="${y}" width="${w}" height="${h}" fill="white"/>${renderGraph(d)}</svg>`;
+  for (const n of d.nodes.filter(n => ['start','intermediate','end','data','exclusive','parallel'].includes(n.type))) {
+    const halfWidth = 68, center = n.x+n.w/2;
+    include(center-halfWidth,n.y+n.h,center+halfWidth,n.y+n.h+38);
+  }
+  for (const e of d.edges) {
+    const points = edgePoints(d,e,byId,frame), label = edgeLabel(d,e);
+    for (const [px,py] of points) include(px-8,py-8,px+8,py+8);
+    if (label) {
+      const [lx,ly] = labelPosition(points,e.labelOffset), halfWidth = label.length*5.5+6;
+      include(lx-halfWidth,ly-14,lx+halfWidth,ly+5);
+    }
+  }
+  return {x,y,w:right-x,h:bottom-y};
+}
+export function toSVG(d,{background = 'white',width,height} = {}) {
+  const {x,y,w,h} = exportBounds(d), transparent = background === 'transparent';
+  const outputWidth = width ?? Math.ceil(w), outputHeight = height ?? Math.ceil(h);
+  if (![outputWidth,outputHeight].every(v => Number.isFinite(v) && v > 0)) throw new Error('Некорректный размер изображения.');
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${outputWidth}" height="${outputHeight}" viewBox="${x} ${y} ${w} ${h}"${transparent ? '' : ' style="background-color:#fff"'}><title>${escape(d.title)}</title>${transparent ? '' : `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="white"/>`}${renderGraph(d,null,null,transparent)}</svg>`;
 }

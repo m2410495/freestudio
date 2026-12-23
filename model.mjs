@@ -36,6 +36,19 @@ export const edgeKinds = {
   vad: {},
   idef0: { input: 'Вход', control: 'Управление', output: 'Выход', mechanism: 'Механизм' },
 };
+export function diagramStatistics(d) {
+  const grouped = (items,key,labels) => {
+    const counts = new Map();
+    for (const item of items) counts.set(item[key],(counts.get(item[key]) ?? 0)+1);
+    return Object.entries(labels).filter(([id]) => counts.has(id))
+      .map(([id,label]) => ({id,label:Array.isArray(label) ? label[0] : label,count:counts.get(id)}));
+  };
+  return {
+    nodeTotal:d.nodes.length, edgeTotal:d.edges.length,
+    nodes:grouped(d.nodes,'type',types[d.notation].shapes),
+    edges:grouped(d.edges,'kind',edgeKinds[d.notation]),
+  };
+}
 export const uid = () => globalThis.crypto.randomUUID();
 export const portSides = ['left', 'right', 'top', 'bottom'];
 export const maxWaypoints = 256;

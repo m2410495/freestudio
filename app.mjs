@@ -1,5 +1,5 @@
-import { types, edgeKinds, epcRoleKinds, makeNode, example, uid, validateDiagram, diagramDocument, idefPage, idefKind, idefSide, portSides, portStops, oppositeSide, idefSheet, nextIdefCode, decomposeDiagram, collectBranches, maxWaypoints, waypointLimit, processCode, processCaption, isProcessNode, vadInset } from './model.mjs';
-import { icon, shape, escape as esc, renderGraph, bounds, toSVG, portPoint, orthogonal, linePath, roundedPath, idefGeometry, framePoint, orgGeometry, moveOrgSegment } from './graphics.mjs';
+import { types, edgeKinds, epcRoleKinds, makeNode, example, uid, validateDiagram, diagramDocument, diagramStatistics, idefPage, idefKind, idefSide, portSides, portStops, oppositeSide, idefSheet, nextIdefCode, decomposeDiagram, collectBranches, maxWaypoints, waypointLimit, processCode, processCaption, isProcessNode, vadInset } from './model.mjs';
+import { icon, shape, escape as esc, renderGraph, bounds, exportBounds, toSVG, portPoint, orthogonal, linePath, roundedPath, idefGeometry, framePoint, orgGeometry, moveOrgSegment } from './graphics.mjs';
 import { inspectSource, describeDiagnostic, sourceDiagnostic } from './json-editor.mjs';
 
 const $ = id => document.getElementById(id);
@@ -280,6 +280,8 @@ function render() {
     for (const id of ['notation','palette-tag','palette','inspector','counts','status-left','status-right','scene']) $(id).textContent = '';
     renderToolbar();
     $('export').disabled = true;
+    $('diagram-stats').hidden = true;
+    lastStatistics = '';
     $('source-panel').hidden = true;
     canvas.hidden = false;
     $('canvas-tools').textContent = '';
@@ -288,6 +290,7 @@ function render() {
   const t = types[d.notation];
   $('crumb').textContent = d.title;
   $('notation').innerHTML = icon(t.icon) + t.label + (d.notation === 'idef0' ? ' · ' + idefPage(d) : '');
+  $('notation').style.setProperty('--tile',t.color);
   if (d.parent && documents.has(d.parent.diagramId)) {
     $('notation').insertAdjacentHTML('beforeend',`<button type="button" class="parent-link" data-diagram="${d.parent.diagramId}">↑ К родительской диаграмме</button>`);
   }
@@ -337,11 +340,64 @@ function renderScene() {
   if (!active().nodes.length && !active().edges.length) {
     scene.insertAdjacentHTML('beforeend','<text x="50%" y="47%" text-anchor="middle" fill="#657189" font-size="14">Добавьте фигуру из палитры</text>');
   }
-  $('counts').textContent = `Фигуры: ${active().nodes.length}   ·   Связи: ${active().edges.length}`;
+  renderCounts();
   $('canvas-tools').innerHTML = ctl('out','minus','Уменьшить') +
     `<button type="button" class="tool-button zoom-value" data-action="actual" title="Масштаб 100%">${Math.round(view.s*100)}%</button>` +
     ctl('in','plus','Увеличить') + divider + ctl('fit','fit','Вписать диаграмму');
 }
+let lastStatistics = '';
+function fitCounts() {
+  const preview = $('count-types');
+  if (!canvas.clientWidth || $('diagram-stats').hidden) return;
+  preview.hidden = false;
+  const items = [...preview.children];
+  for (const item of items) item.hidden = false;
+  const more = $('counts-more');
+  const visibleCount = () => {
+    const style = getComputedStyle(preview);
+    const available = preview.clientWidth - (parseFloat(style.paddingLeft) || 0);
+    const gap = parseFloat(style.columnGap) || 0;
+    let used = 0, shown = 0;
+    for (const item of items) {
+      const next = used + (shown ? gap : 0) + item.getBoundingClientRect().width;
+      if (next > available+.5) break;
+      used = next;
+      shown++;
+    }
+    return shown;
+  };
+  more.innerHTML = icon('chevron');
+  let shown = visibleCount();
+  if (shown < items.length) {
+    more.innerHTML = `+${items.length}${icon('chevron')}`;
+    shown = visibleCount();
+    more.innerHTML = `+${items.length-shown}${icon('chevron')}`;
+  }
+  items.slice(shown).forEach(item => item.hidden = true);
+  preview.hidden = !shown;
+}
+function renderCounts() {
+  const stats = diagramStatistics(active()), signature = JSON.stringify(stats);
+  $('diagram-stats').hidden = false;
+  if (signature === lastStatistics) return;
+  lastStatistics = signature;
+  $('counts').textContent = `Фигуры: ${stats.nodeTotal} · Связи: ${stats.edgeTotal}`;
+  $('diagram-stats').setAttribute('aria-label',`Статистика диаграммы. Фигуры: ${stats.nodeTotal}, связи: ${stats.edgeTotal}. Открыть полную статистику`);
+  $('count-types').innerHTML = stats.nodes.map(({label,count}) => `<span>${esc(label)}: <b>${count}</b></span>`).join('');
+  $('counts-more').innerHTML = icon('chevron');
+  fitCounts();
+}
+$('diagram-stats').onclick = () => {
+  const d = active();
+  if (!d) return;
+  const stats = diagramStatistics(d);
+  const rows = (items,empty) => items.length ? items.map(({label,count}) =>
+    `<li><span>${esc(label)}</span><strong>${count}</strong></li>`).join('') : `<li class="stats-empty">${empty}</li>`;
+  modal('Статистика диаграммы',`<p class="stats-title">${esc(d.title)}</p>
+    <div class="stats-totals"><div><span>Фигуры</span><strong>${stats.nodeTotal}</strong></div><div><span>Связи</span><strong>${stats.edgeTotal}</strong></div></div>
+    <h3 class="stats-heading">Типы фигур (${stats.nodes.length})</h3><ul class="stats-list">${rows(stats.nodes,'Нет фигур')}</ul>
+    <h3 class="stats-heading">Типы связей (${stats.edges.length})</h3><ul class="stats-list">${rows(stats.edges,'Нет связей')}</ul>`);
+};
 function fit() {
   if (!active() || canvas.hidden) return;
   const {x,y,w,h} = bounds(active());
@@ -349,6 +405,7 @@ function fit() {
   const s = Math.min(1.13, (width-46)/w, (height-(active().notation === 'idef0' ? 100 : 64))/h);
   view = {s: Math.max(.02,s), x: (width-w*s)/2-x*s, y: (height-h*s)/2-y*s-10 };
   renderScene();
+  fitCounts();
 }
 function zoom(s, x = canvas.clientWidth/2, y = canvas.clientHeight/2) {
   s = Math.max(.02,Math.min(3,s));
@@ -1409,17 +1466,121 @@ diagramNav.addEventListener('drop', e => {
   else renderList();
 });
 function download(body, name, mime) {
-  const url = URL.createObjectURL(new Blob([body], {type:mime}));
+  const url = URL.createObjectURL(body instanceof Blob ? body : new Blob([body], {type:mime}));
   const a = document.createElement('a');
   a.href = url; a.download = name;
   a.click(); setTimeout(() => URL.revokeObjectURL(url),2000);
 }
+const imageFormats = {png:'image/png',svg:'image/svg+xml',jpeg:'image/jpeg',webp:'image/webp'};
+async function rasterize(svg,width,height,mime,background) {
+  const url = URL.createObjectURL(new Blob([svg],{type:imageFormats.svg}));
+  try {
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+    const output = document.createElement('canvas');
+    output.width = width; output.height = height;
+    const context = output.getContext('2d');
+    if (!context) throw new Error('Не удалось создать изображение такого размера.');
+    if (background === 'white') {
+      context.fillStyle = '#fff';
+      context.fillRect(0,0,width,height);
+    }
+    context.drawImage(image,0,0,width,height);
+    const blob = await new Promise(resolve => output.toBlob(resolve,mime,.92));
+    if (!blob || blob.type !== mime) throw new Error('Браузер не поддерживает экспорт в выбранный формат. Попробуйте PNG или SVG.');
+    return blob;
+  } finally { URL.revokeObjectURL(url); }
+}
 $('export').onclick = () => {
   if (!active()) return;
-  modal('Экспорт диаграммы','<p>SVG для документов и презентаций, JSON для повторного редактирования.</p><div class="dialog-actions"><button type="button" class="button" id="json-download">Скачать JSON</button><button type="button" class="button primary" id="svg-download">Скачать SVG</button></div>');
-  const d = withProcessDetails(active()), name = d.title.replace(/[<>:"/\\|?*\x00-\x1f]/g,'-');
+  const d = clone(withProcessDetails(active())), name = d.title.replace(/[<>:"/\\|?*\x00-\x1f]/g,'-');
+  const natural = exportBounds(d), ratio = natural.w/natural.h;
+  modal('Экспорт диаграммы',`<form id="export-form">
+    <div class="export-preview" id="export-preview"><img id="export-thumbnail" alt="Предпросмотр диаграммы"></div>
+    <div class="fields-grid">
+      <label class="field"><span>Формат изображения</span><select id="export-format"><option value="png">PNG</option><option value="svg">SVG (векторный)</option><option value="jpeg">JPEG</option><option value="webp">WebP</option></select></label>
+      <label class="field"><span>Фон</span><select id="export-background"><option value="white">Белый</option><option value="transparent">Прозрачный</option></select></label>
+    </div>
+    <label class="field"><span>Размер</span><select id="export-scale"><option value="1">Исходный (1×)</option><option value="2">2×</option><option value="3">3×</option><option value="4">4×</option><option value="custom">Свой размер</option></select></label>
+    <div class="fields-grid">
+      <label class="field"><span>Ширина, px</span><input id="export-width" type="number" min="1" max="1000000" step="1" required></label>
+      <label class="field"><span>Высота, px</span><input id="export-height" type="number" min="1" max="1000000" step="1" required></label>
+    </div>
+    <p class="export-hint" id="export-hint">Пропорции диаграммы сохраняются автоматически.</p>
+    <p class="export-error" id="export-error" role="status" hidden></p>
+    <div class="dialog-actions"><button type="button" class="button" id="json-download">Скачать JSON</button><button type="submit" class="button primary" id="image-download">Скачать PNG</button></div>
+    </form>`);
+  const form = $('export-form'), format = $('export-format'), background = $('export-background');
+  const scale = $('export-scale'), width = $('export-width'), height = $('export-height');
+  const submit = $('image-download'), error = $('export-error'), thumbnail = $('export-thumbnail');
+  let preferredBackground = background.value, previewUrl, busy = false;
+  function preview() {
+    const old = previewUrl;
+    const factor = Math.min(1,420/natural.w,150/natural.h);
+    previewUrl = URL.createObjectURL(new Blob([toSVG(d,{background:background.value,width:Math.max(1,Math.round(natural.w*factor)),height:Math.max(1,Math.round(natural.h*factor))})],{type:imageFormats.svg}));
+    thumbnail.src = previewUrl;
+    $('export-preview').classList.toggle('transparent',background.value === 'transparent');
+    if (old) URL.revokeObjectURL(old);
+  }
+  function validateSize() {
+    const w = width.valueAsNumber, h = height.valueAsNumber;
+    const valid = [w,h].every(n => Number.isInteger(n) && n >= 1 && n <= 1000000);
+    const message = !valid ? 'Укажите целое число от 1 до 1 000 000 для каждой стороны.' :
+      format.value !== 'svg' && (w > 8192 || h > 8192 || w*h > 32000000) ?
+        'Для растрового изображения выберите не более 8192 px по каждой стороне и 32 Мп в сумме либо используйте SVG.' : '';
+    error.textContent = message;
+    error.hidden = !message;
+    submit.disabled = !!message || busy;
+    return !message;
+  }
+  function setScale() {
+    if (scale.value !== 'custom') {
+      width.value = Math.max(1,Math.ceil(natural.w*Number(scale.value)));
+      height.value = Math.max(1,Math.ceil(natural.h*Number(scale.value)));
+    }
+    validateSize();
+  }
+  function resizeDimension(source,target,multiplier) {
+    scale.value = 'custom';
+    const value = source.valueAsNumber;
+    if (Number.isFinite(value) && value > 0) target.value = Math.max(1,Math.round(value*multiplier));
+    validateSize();
+  }
+  scale.onchange = setScale;
+  width.oninput = () => resizeDimension(width,height,1/ratio);
+  height.oninput = () => resizeDimension(height,width,ratio);
+  format.onchange = () => {
+    const opaque = format.value === 'jpeg';
+    background.disabled = opaque;
+    background.value = opaque ? 'white' : preferredBackground;
+    $('export-hint').textContent = opaque ? 'JPEG не поддерживает прозрачность. Пропорции сохраняются автоматически.' : 'Пропорции диаграммы сохраняются автоматически.';
+    submit.textContent = 'Скачать '+format.value.toUpperCase();
+    preview(); validateSize();
+  };
+  background.onchange = () => { preferredBackground = background.value; preview(); };
+  dialog.addEventListener('close',() => { if (previewUrl) URL.revokeObjectURL(previewUrl); },{once:true});
+  setScale(); preview();
   $('json-download').onclick = () => { download(JSON.stringify(diagramDocument(d),null,2),name+'.json','application/json'); dialog.close(); };
-  $('svg-download').onclick = () => { download(toSVG(d),name+'.svg','image/svg+xml'); dialog.close(); };
+  form.onsubmit = async e => {
+    e.preventDefault();
+    if (busy || !validateSize()) return;
+    const kind = format.value, w = width.valueAsNumber, h = height.valueAsNumber, fill = background.value;
+    const mime = imageFormats[kind];
+    busy = true; submit.disabled = true; submit.textContent = 'Подготовка…';
+    try {
+      const svg = toSVG(d,{background:fill,width:w,height:h});
+      const body = kind === 'svg' ? svg : await rasterize(svg,w,h,mime,fill);
+      if (!dialog.open || $('export-form') !== form) return;
+      download(body,name+'.'+(kind === 'jpeg' ? 'jpg' : kind),mime);
+      dialog.close();
+    } catch (issue) {
+      error.textContent = issue.message; error.hidden = false;
+    } finally {
+      busy = false; submit.disabled = false;
+      submit.textContent = 'Скачать '+format.value.toUpperCase();
+    }
+  };
 };
 $('new').onclick = () => {
   if (sourceDirty()) { toast('Сначала примените изменения JSON.'); return; }
