@@ -8,8 +8,12 @@ export const types = {
   epc: { label: 'EPC', icon: 'hex', color: '#2d986e', shapes: {
     event: ['Событие', 164, 60, '#f4b9ed'], function: ['Функция', 164, 60, '#88fc7d'], process: ['Деятельность', 194, 130, '#ffffff'], xor: ['XOR', 38, 38, '#ececec'], and: ['AND', 38, 38, '#ececec'], or: ['OR', 38, 38, '#ececec'], role: ['Исполнитель', 140, 62, '#fffb8c'], document: ['Документ', 126, 62, '#aebfd3'], database: ['База данных', 126, 64, '#aebfd3'], system: ['ИТ-система', 126, 62, '#f5ae77'],
   }},
+  vad: { label: 'VAD', icon: 'vad', color: '#5267a0', shapes: {
+    vadFunction: ['Функция VAD', 162, 90, '#e8eef7'], vadGroup: ['Функция VAD группа', 540, 180, '#ffffff'],
+  }},
   idef0: { label: 'IDEF0', icon: 'box', color: '#b77644', shapes: {
     activity: ['Функциональный блок', 164, 85, '#e8eef7'], boundary: ['Граница стрелки', 110, 30, '#ffffff'],
+    text: ['Текстовое поле', 180, 54, 'transparent'],
   }},
 };
 export const epcRoleKinds = {
@@ -29,6 +33,7 @@ export const edgeKinds = {
   org: { hierarchy: 'Подчинение', functional: 'Функциональная связь' },
   bpmn: { sequence: 'Поток управления', message: 'Поток сообщений', association: 'Ассоциация' },
   epc: { sequence: 'Поток управления', association: 'Ассоциация', ...epcRoleKinds },
+  vad: {},
   idef0: { input: 'Вход', control: 'Управление', output: 'Выход', mechanism: 'Механизм' },
 };
 export const uid = () => globalThis.crypto.randomUUID();
@@ -49,6 +54,8 @@ const idefBaseCode = d => d.parent?.code ?? d.rootCode;
 export const idefPage = d => idefBaseCode(d) === undefined ? 'A-0' : 'A' + idefBaseCode(d);
 export const processCode = d => d.notation === 'idef0' ? 'A' + (idefBaseCode(d) ?? '0') : d.code ?? '';
 export const processCaption = (label,code) => [code,label].filter(Boolean).join(' ');
+export const isProcessNode = type => type === 'process' || type === 'vadFunction';
+export const vadInset = ({w,h}) => Math.min(18,w*.15,h*.25);
 export function nextIdefCode(d) {
   const base = idefBaseCode(d);
   if (base === undefined) return '0';
@@ -126,6 +133,12 @@ export function example(notation) {
     add('closed','event','Ответ отправлен',318,456);
     link('received','register'); link('register','registered'); link('registered','resolve'); link('resolve','closed');
     link('operator','register','performs','выполняет'); link('register','form','association');
+  } else if (notation === 'vad') {
+    title = 'Цепочка создания ценности';
+    add('operations','vadGroup','Основные бизнес-процессы',54,72,'A1');
+    add('plan','vadFunction','Спланировать производство',90,126,'A1.1');
+    add('produce','vadFunction','Изготовить продукцию',234,126,'A1.2');
+    add('deliver','vadFunction','Отгрузить продукцию',378,126,'A1.3');
   } else {
     title = 'Исполнение заказа';
     add('input','boundary','Заявка клиента',66,242);
@@ -180,7 +193,7 @@ export function validateDocument(document,id,compatibility = false) {
 export function validateDiagram(value, legacy = false) {
   check(value && typeof value === 'object' && !Array.isArray(value), 'Ожидается объект диаграммы.');
   check(key(value.id), 'Некорректный ID диаграммы.', 'id');
-  check(Object.hasOwn(types,value.notation), 'Укажите нотацию org, bpmn, epc или idef0.', 'notation');
+  check(Object.hasOwn(types,value.notation), 'Укажите нотацию org, bpmn, epc, vad или idef0.', 'notation');
   check(str(value.title,160) && value.title.trim(), 'Название должно содержать от 1 до 160 символов.', 'title');
   const diagramCode = value.notation === 'idef0' ? undefined : value.code;
   if (diagramCode !== undefined) check(str(diagramCode,36), 'Код процесса должен быть строкой до 36 символов.', 'code');
@@ -217,7 +230,7 @@ export function validateDiagram(value, legacy = false) {
       'Размер должен быть числом от 20 до 4000.', path+'.'+field);
     check(str(label,240), 'Подпись фигуры должна быть строкой до 240 символов.', path+'.label');
     check(str(code,36), 'Код должен быть строкой до 36 символов.', path+'.code');
-    const processId = type === 'process' ? node.processId : undefined;
+    const processId = isProcessNode(type) ? node.processId : undefined;
     if (processId !== undefined) check(key(processId) && processId !== value.id,
       'Укажите ID другой диаграммы.', path+'.processId');
     const fill = types[value.notation].shapes[type][3];
@@ -272,6 +285,8 @@ export function validateDiagram(value, legacy = false) {
     }
     if (value.notation === 'idef0') {
       const a = byId.get(from), b = byId.get(to);
+      check(a?.type !== 'text', 'Стрелку нельзя привязать к текстовому полю.', path+'.from');
+      check(b?.type !== 'text', 'Стрелку нельзя привязать к текстовому полю.', path+'.to');
       if (legacy && !label.trim()) label = (a?.type === 'boundary' ? a.label : b?.type === 'boundary' ? b.label : '').trim() || 'Поток ' + (index + 1);
       check(label.trim(), 'У каждой стрелки IDEF0 должна быть подпись.', path+'.label');
       check(a?.type !== 'boundary' || b?.type !== 'boundary', 'Стрелка IDEF0 должна соединяться с функциональным блоком.', path+'.to');

@@ -1,14 +1,13 @@
 import { createServer } from 'node:http';
 import { readFile, mkdir, rename, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { collectBranches, detachDiagram, example, types, uid, validateDiagram } from './model.mjs';
+import { collectBranches, detachDiagram, example, isProcessNode, types, uid, validateDiagram } from './model.mjs';
 import { address, host, port, permitsRequest } from './network.mjs';
 const dataDir = new URL('./data/', import.meta.url);
 const dataFile = new URL('diagrams.json', dataDir);
 const tempFile = new URL('diagrams.tmp', dataDir);
 const folderFile = new URL('folders.json', dataDir);
 const folderTemp = new URL('folders.tmp', dataDir);
-const demoOrder = ['org', 'bpmn', 'epc', 'idef0'];
 let documents;
 let folders = [];
 
@@ -23,7 +22,7 @@ try {
   documents = saved.map(({ diagram, revision }) => ({ diagram: validateDiagram(diagram,true), revision }));
 } catch (error) {
   if (error.code !== 'ENOENT') throw error;
-  await save(demoOrder.filter(type => Object.hasOwn(types, type)).map(type => ({ diagram: example(type), revision: 1 })));
+  await save(Object.keys(types).map(type => ({ diagram: example(type), revision: 1 })));
 }
 try {
   folders = JSON.parse(await readFile(folderFile,'utf8'));
@@ -237,9 +236,9 @@ createServer(async (request, response) => {
         if (diagram.id !== match[1] || !Number.isSafeInteger(revision) || revision < 0) throw new Error('Проверьте ID и версию диаграммы.');
         if (body.newProcess !== undefined) {
           newProcess = validateDiagram(body.newProcess);
-          if (diagram.notation !== 'epc' || newProcess.parent ||
-              !diagram.nodes.some(node => node.processId === newProcess.id)) {
-            throw new Error('Свяжите новый процесс с деятельностью EPC.');
+          if (newProcess.parent ||
+              !diagram.nodes.some(node => isProcessNode(node.type) && node.processId === newProcess.id)) {
+            throw new Error('Свяжите новый процесс с деятельностью EPC или функцией VAD.');
           }
         }
       } catch (error) { return json(response,400,{error:error.message}); }

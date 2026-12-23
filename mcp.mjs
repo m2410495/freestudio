@@ -1,5 +1,5 @@
 import { createInterface } from 'node:readline';
-import { diagramDocument, uid, validateDocument } from './model.mjs';
+import { diagramDocument, types, uid, validateDocument } from './model.mjs';
 import { address } from './network.mjs';
 
 const base = address + '/api/diagrams';
@@ -11,7 +11,7 @@ const tools = [
       id:{type:'string',pattern:'^[a-zA-Z0-9_-]{1,80}$'},
       revision:{type:'integer',minimum:0},
       diagram:{type:'object',properties:{
-        notation:{enum:['org','bpmn','epc','idef0']},
+        notation:{enum:Object.keys(types)},
         title:{type:'string'},nodes:{type:'array',items:{type:'object'}},edges:{type:'array',items:{type:'object'}},
       },required:['notation','title','nodes','edges']},
     },required:['diagram','revision'],additionalProperties:false,

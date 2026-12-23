@@ -1,10 +1,11 @@
-import { epcRoleKinds, idefPage, idefSide, idefSheet, oppositeSide, portStops, processCaption } from './model.mjs';
+import { epcRoleKinds, idefPage, idefSide, idefSheet, oppositeSide, portStops, processCaption, vadInset } from './model.mjs';
 
 export const escape = (v) => String(v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
 const paths = {
   org: 'M12 7v5m-6 4v-4h12v4M9 3h6v4H9zM3 16h6v5H3zM15 16h6v5h-6z',
   flow: 'M3 8h6v8H3zM15 8h6v8h-6zM9 12h6m-2-2 2 2-2 2',
   hex: 'm7 4-5 8 5 8h10l5-8-5-8z',
+  vad: 'M3 5h14l4 7-4 7H3l4-7z',
   box: 'M4 5h16v14H4zM8 5V2m12 10h3M4 12H1m11 10v-3',
   plus: 'M12 5v14M5 12h14', minus: 'M5 12h14',
   chevron: 'm9 6 6 6-6 6', close: 'm6 6 12 12M6 18 18 6',
@@ -46,11 +47,12 @@ function wrap(label, width) {
     return [...list, current];
   });
 }
-function lines(label, x, y, width, max = 4) {
+function lines(label, x, y, width, max = 4, anchor = 'middle') {
   const all = wrap(label, width);
   const items = all.slice(0, max);
   if (all.length > max) items[max - 1] += '…';
-  return `<text x="${x}" y="${y - (items.length - 1) * 7}" text-anchor="middle" dominant-baseline="central" fill="#222b3a" font-family="Segoe UI, Arial, sans-serif" font-size="13">${items.map((s,i) => `<tspan x="${x}" dy="${i ? 14 : 0}">${escape(s)}</tspan>`).join('')}</text>`;
+  const top = anchor === 'start' ? y : y - (items.length - 1) * 7;
+  return `<text x="${x}" y="${top}" text-anchor="${anchor}" dominant-baseline="central" fill="#222b3a" font-family="Segoe UI, Arial, sans-serif" font-size="13">${items.map((s,i) => `<tspan x="${x}" dy="${i ? 14 : 0}">${escape(s)}</tspan>`).join('')}</text>`;
 }
 const processFront = [[0,0],[.89,0],[.89,.89],[0,.89]];
 const processBack = [[.1,.11],[.91,.11],[1,.56],[.91,1],[.205,1],[.065,.42]];
@@ -59,7 +61,7 @@ export function shape(n, active = false, glyph = false) {
   const { w, h, type, fill, label, code } = n;
   const mx = w/2, my = h/2;
   const org = ['department','position'].includes(type);
-  const border = active ? '#4355d4' : org || ['activity','process','role','function','database'].includes(type) ? '#000000' : '#55647b';
+  const border = active ? '#4355d4' : org || ['activity','process','role','function','database','vadFunction','vadGroup'].includes(type) ? '#000000' : '#55647b';
   const style = `fill="${fill}" stroke="${border}" stroke-width="${active ? 2 : 1.2}"`;
   const rect = (r = 0) => `<rect width="${w}" height="${h}" rx="${r}" ${style}/>`;
   const circle = (extra = '') => `<ellipse cx="${mx}" cy="${my}" rx="${mx}" ry="${my}" ${style} ${extra}/>`;
@@ -71,6 +73,25 @@ export function shape(n, active = false, glyph = false) {
       if (!glyph) text = lines(processCaption(label,code),w*.445,h*.445,w*.89-20,Math.max(1,Math.floor((h*.89-8)/14)));
       break;
     }
+    case 'vadFunction': {
+      const inset = vadInset(n);
+      body = `<path d="M0 0H${w-inset}L${w} ${my} ${w-inset} ${h}H0L${inset} ${my}Z" ${style}/>`;
+      if (!glyph) text = lines(processCaption(label,code),mx,my,w-2*inset-12,Math.max(1,Math.floor((h-8)/14)));
+      break;
+    }
+    case 'vadGroup':
+      body = rect(6);
+      if (w >= 48 && h >= 24) {
+        const x = w-20;
+        more = `<path d="M${x} 6h11l3 4-3 4h-11l3-4Z" fill="none" stroke="${border}" stroke-width=".8"/>`;
+      }
+      if (!glyph) text = lines(processCaption(label,code),mx,Math.min(14,my),w-44,1);
+      break;
+    case 'text':
+      body = glyph ? `<path d="M${w*.4} ${h*.2}H${w*.6} M${mx} ${h*.2}V${h*.8} M${w*.44} ${h*.8}H${w*.56}" fill="none" stroke="${border}" stroke-width="4"/>` :
+        `<rect width="${w}" height="${h}" fill="transparent"/>`;
+      if (!glyph) text = lines(label,6,Math.min(12,my),w-12,Math.max(1,Math.floor((h-6)/14)),'start');
+      break;
     case 'start': case 'intermediate': case 'end': case 'data':
       body = type === 'data' ? `<path d="M0 0H${w*.65}L${w} ${h*.3}V${h}H0Z M${w*.65} 0v${h*.3}H${w}" ${style}/>` : circle();
       if (type === 'end' || type === 'intermediate') more = `<ellipse cx="${mx}" cy="${my}" rx="${mx-3}" ry="${my-3}" fill="none" stroke="${border}" stroke-width="${type === 'end' ? 3 : 1}"/>`;
@@ -356,8 +377,10 @@ export function renderGraph(d, selected = null, linkFrom = null) {
     return `<g class="edge" data-edge="${e.id}"><path d="${path}" fill="none" stroke="transparent" stroke-width="13"/><path d="${path}" fill="none" stroke="${stroke}" stroke-width="${selected === e.id ? 2.4 : idef ? .95 : 1.25}" stroke-dasharray="${dashed}"${marker}/>${label ? `<text ${idef ? 'data-edge-label="true"' : ''} x="${x}" y="${y}" text-anchor="middle" font-family="Arial" font-size="11" fill="#000" paint-order="stroke" stroke="#fff" stroke-width="4">${escape(label)}</text>` : ''}</g>`;
   };
   const edges = d.edges.map(edge).join('');
-  const nodes = d.nodes.filter(n => n.type !== 'lane').map(node).join('');
-  return defs + (frame ? sheet(d,frame) : '') + d.nodes.filter(n => n.type === 'lane').map(node).join('') + (idef ? nodes+edges : edges+nodes);
+  const groups = d.nodes.filter(n => n.type === 'vadGroup').sort((a,b) => b.w*b.h-a.w*a.h);
+  const containers = [...d.nodes.filter(n => n.type === 'lane'),...groups].map(node).join('');
+  const nodes = d.nodes.filter(n => n.type !== 'lane' && n.type !== 'vadGroup').map(node).join('');
+  return defs + (frame ? sheet(d,frame) : '') + containers + (idef ? nodes+edges : edges+nodes);
 }
 function nodeBounds(d) {
   if (!d.nodes.length) return { x: 0, y: 0, w: 800, h: 540 };

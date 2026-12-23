@@ -1,4 +1,4 @@
-import { types, edgeKinds, epcRoleKinds, makeNode, example, uid, validateDiagram, diagramDocument, idefPage, idefKind, idefSide, portSides, portStops, oppositeSide, idefSheet, nextIdefCode, decomposeDiagram, collectBranches, maxWaypoints, waypointLimit, processCode, processCaption } from './model.mjs';
+import { types, edgeKinds, epcRoleKinds, makeNode, example, uid, validateDiagram, diagramDocument, idefPage, idefKind, idefSide, portSides, portStops, oppositeSide, idefSheet, nextIdefCode, decomposeDiagram, collectBranches, maxWaypoints, waypointLimit, processCode, processCaption, isProcessNode, vadInset } from './model.mjs';
 import { icon, shape, escape as esc, renderGraph, bounds, toSVG, portPoint, orthogonal, linePath, roundedPath, idefGeometry, framePoint, orgGeometry, moveOrgSegment } from './graphics.mjs';
 import { inspectSource, describeDiagnostic, sourceDiagnostic } from './json-editor.mjs';
 
@@ -32,7 +32,7 @@ const workspaceDiagrams = () => [...documents.values()].map(item => item.diagram
 const processTarget = node => documents.get(node?.processId)?.diagram;
 const processDetails = target => ({processId:target.id,label:target.title,code:processCode(target)});
 function withProcessDetails(diagram) {
-  if (diagram.notation !== 'epc') return diagram;
+  if (!diagram.nodes.some(node => node.processId)) return diagram;
   return {...diagram,nodes:diagram.nodes.map(node => {
     const target = processTarget(node);
     return target ? {...node,...processDetails(target)} : node;
@@ -131,7 +131,7 @@ async function refresh() {
   else if (currentChanged) { undo = []; redo = []; render(); }
   else if (changed) {
     renderList();
-    if (active().notation === 'epc' && mode === 'visual') {
+    if (mode === 'visual' && active().nodes.some(node => node.processId)) {
       if (active().nodes.some(node => node.id === selected && node.processId)) renderInspector();
       renderScene();
     }
@@ -307,11 +307,16 @@ const ctl = (action, glyph, title, label='', active=false, disabled=false) =>
   `<button type="button" class="tool-button ${active ? 'active' : ''}" data-action="${action}" title="${title}" aria-label="${title}" ${disabled ? 'disabled' : ''}>${icon(glyph)}${label}</button>`;
 const divider = '<span class="tool-divider"></span>';
 function renderToolbar() {
+  const canLink = active() && Object.keys(edgeKinds[active().notation]).length;
+  if (!canLink && tool === 'link') {
+    tool = 'select';
+    linkFrom = hover = pointer = null;
+  }
   canvas.dataset.tool = tool;
   $('toolbar').hidden = mode === 'code';
   $('toolbar').innerHTML = ctl('select','mouse','Выбор (V)','Выбор',tool === 'select') +
     ctl('pan','hand','Перемещение холста (H)','Рука',tool === 'pan') +
-    ctl('link','link','Связь (L)','Связь',tool === 'link') + divider +
+    (canLink ? ctl('link','link','Связь (L)','Связь',tool === 'link') : '') + divider +
     ctl('undo','undo','Отменить (Ctrl+Z)','',false,!undo.length) + ctl('redo','redo','Повторить (Ctrl+Shift+Z)','',false,!redo.length) +
     divider + ctl('grid','grid','Показать или скрыть сетку (G)','',grid) + ctl('fit','fit','Вписать диаграмму (F)','Вписать');
   const idef = active()?.notation === 'idef0';
@@ -363,14 +368,14 @@ function renderInspector() {
   let content = `<div class="inspector-card"><span class="tile">${icon(n ? 'box' : e ? 'link' : types[d.notation].icon)}</span>${title}</div>`;
   if (n) {
     const target = processTarget(n);
-    content += `<label class="field"><span>Название</span><textarea data-field="label" maxlength="240" ${target ? 'readonly' : ''}>${esc(target?.title ?? n.label)}</textarea></label>` +
+    content += `<label class="field"><span>${n.type === 'text' ? 'Текст' : 'Название'}</span><textarea data-field="label" maxlength="240" ${target ? 'readonly' : ''}>${esc(target?.title ?? n.label)}</textarea></label>` +
       (org ? `<label class="field"><span>Тип</span><select data-field="type">${Object.entries(types.org.shapes).map(([id,[label]]) => `<option value="${id}" ${id === n.type ? 'selected' : ''}>${label}</option>`).join('')}</select></label>` :
-        n.type === 'boundary' ? '' : field('code','Код',target ? processCode(target) : n.code,'text',idef || target ? 'readonly' : 'maxlength="36"')) +
+        ['boundary','text'].includes(n.type) ? '' : field('code','Код',target ? processCode(target) : n.code,'text',idef || target ? 'readonly' : 'maxlength="36"')) +
       '<div class="property-group">Положение и размер</div><div class="fields-grid">' +
       field('x','X',n.x,'number','min="-100000" max="100000" step="any"') + field('y','Y',n.y,'number','min="-100000" max="100000" step="any"') +
       field('w','Ширина',n.w,'number','min="20" max="4000" step="any"') + field('h','Высота',n.h,'number','min="20" max="4000" step="any"') + '</div>';
     if (idef && n.type === 'activity') content += `<button type="button" class="button subtle" data-action="decompose">${icon('flow')}${childOf(d.id,n.id) ? 'Открыть декомпозицию' : 'Декомпозировать'}</button>`;
-    if (n.type === 'process') {
+    if (isProcessNode(n.type)) {
       if (target) content += `<button type="button" class="button subtle" data-action="open-process">${icon('flow')}Открыть процесс</button>`;
       else if (n.processId) content += '<p class="inspector-hint">Связанный процесс недоступен.</p>';
       content += `<button type="button" class="button subtle" data-action="select-process">${target ? 'Сменить процесс' : 'Связать с процессом'}</button>`;
@@ -438,7 +443,7 @@ function action(a) {
   if (a === 'remove') remove();
   if (a === 'decompose') void decompose(selected);
   if (a === 'open-process' || a === 'select-process') {
-    const node = active()?.nodes.find(n => n.id === selected && n.type === 'process');
+    const node = active().nodes.find(n => n.id === selected && isProcessNode(n.type));
     if (node) openProcess(node,a === 'select-process');
   }
   if (a === 'delete-diagram') deleteDiagram();
@@ -524,12 +529,17 @@ const world = p => ({ x:(p.x-view.x)/view.s, y:(p.y-view.y)/view.s });
 const clamp = (n,min,max) => Math.min(max,Math.max(min,n));
 function alignNode(n, position, free) {
   const result = {}, found = [];
+  const container = ['lane','vadGroup'].includes(n.type);
   const peers = active().nodes.filter(other => other.id !== n.id &&
-    (n.type === 'lane' ? other.type === 'lane' : other.type !== 'lane'));
+    container === ['lane','vadGroup'].includes(other.type));
   for (const [axis,size,opposite,span] of [['x','w','y','h'],['y','h','x','w']]) {
     let best;
     if (magnets && !free) for (const other of peers) {
       const anchors = [[0,0],[.5,.5],[1,1],[0,1],[1,0]];
+      if (axis === 'x' && n.type === 'vadFunction' && other.type === n.type &&
+          n.h === other.h && vadInset(n) === vadInset(other)) {
+        anchors.push([0,1-vadInset(other)/other.w],[1-vadInset(n)/n.w,0]);
+      }
       for (const [own,theirs] of anchors) {
         const line = other[axis]+theirs*other[size];
         const target = line-own*n[size];
@@ -552,7 +562,7 @@ function linkCandidate(p, role = null, exclude = null) {
   const d = active(), idef = d.notation === 'idef0';
   const gap = 13/view.s;
   for (const n of [...d.nodes].reverse()) {
-    if (n.id === exclude || n.type === 'lane' ||
+    if (n.id === exclude || n.type === 'lane' || n.type === 'text' ||
         (n.type === 'boundary' && d.edges.some(e => e.to === n.id || e.from === n.id))) continue;
     if (p.x < n.x-gap || p.x > n.x+n.w+gap || p.y < n.y-gap || p.y > n.y+n.h+gap) continue;
     const ports = portSides.flatMap(side => portStops(n,side).map(t => {
@@ -615,18 +625,18 @@ function isRoleLink(d,from,to) {
 function targetAt(p, anchor, role, exclude) {
   const target = linkCandidate(p,role,exclude);
   if (target?.ready) return target;
-  const inside = active().nodes.some(n => n.type !== 'lane' && n.type !== 'boundary' &&
+  const inside = active().nodes.some(n => !['lane','boundary','text'].includes(n.type) &&
     p.x >= n.x && p.x <= n.x+n.w && p.y >= n.y && p.y <= n.y+n.h);
   return active().notation === 'idef0' && !inside ? freeCandidate(p,anchor) : null;
 }
-function laneContents(d,node) {
-  if (node.type !== 'lane') return [];
+function containerContents(d,node) {
+  if (node.type !== 'lane' && node.type !== 'vadGroup') return [];
   return d.nodes.filter(n => n.id !== node.id && n.x >= node.x && n.y >= node.y &&
     n.x+n.w <= node.x+node.w && n.y+n.h <= node.y+node.h)
     .map(n => ({node:n,x:n.x,y:n.y}));
 }
 function movingGroup(d,node) {
-  if (d.notation !== 'org' || !moveOrgChildren) return {nodes:laneContents(d,node),routes:[]};
+  if (d.notation !== 'org' || !moveOrgChildren) return {nodes:containerContents(d,node),routes:[]};
   const ids = new Set([node.id]), children = new Map();
   for (const edge of d.edges) {
     if (edge.kind !== 'hierarchy') continue;
@@ -776,7 +786,7 @@ function add(type, p) {
     return;
   }
   const code = type === 'activity' ? nextIdefCode(d) : '';
-  const n = makeNode(d.notation,type,types[d.notation].shapes[type][0],0,0,uid(),code);
+  const n = makeNode(d.notation,type,type === 'text' ? 'Комментарий' : types[d.notation].shapes[type][0],0,0,uid(),code);
   const position = world(p);
   if (type === 'lane') {
     const lane = d.nodes.filter(n => n.type === 'lane').sort((a,b) =>
@@ -786,7 +796,7 @@ function add(type, p) {
   Object.assign(n,alignNode(n,{x:position.x-n.w/2,y:position.y-n.h/2}));
   guides = [];
   setTool('select');
-  if (type === 'process') { selectProcess(n,true); return; }
+  if (isProcessNode(type)) { selectProcess(n,true); return; }
   selected = n.id;
   mutate(d => d.nodes.push(n));
 }
@@ -943,7 +953,7 @@ canvas.addEventListener('pointerup', e => {
     if (previousTap?.id === id && now-previousTap.time < 450) {
       previousTap = null;
       if (active().notation === 'idef0' && ended.node.type === 'activity') void decompose(id);
-      else if (ended.node.type === 'process') openProcess(ended.node);
+      else if (isProcessNode(ended.node.type)) openProcess(ended.node);
       else document.querySelector('#inspector textarea')?.focus();
     } else previousTap = { id,time:now };
   } else if (ended?.resize) renderScene();
@@ -1104,10 +1114,11 @@ function openProcess(node, edit = false) {
 function selectProcess(node, placingNode = false, onLinked) {
   if (sourceDirty()) { toast('Сначала примените изменения JSON.'); return; }
   const sourceId = activeId;
+  const sourceNotation = active().notation;
   const choices = workspaceDiagrams().filter(d => d.id !== sourceId);
   const options = choices.map(d => `<option value="${d.id}" ${d.id === node.processId ? 'selected' : ''}>
     ${esc(processCaption(d.title,processCode(d)))} · ${types[d.notation].label}</option>`).join('');
-  modal('Деятельность',`<form id="process-form">
+  modal(types[sourceNotation].shapes[node.type][0],`<form id="process-form">
     <label class="field"><span>Бизнес-процесс</span><select id="process-target" required autofocus>
       <option value="">Выберите процесс</option>${options}<option value="+">Создать новый процесс</option>
     </select></label>
@@ -1142,8 +1153,8 @@ function selectProcess(node, placingNode = false, onLinked) {
     e.preventDefault();
     if (busy) return;
     const source = active();
-    if (source?.id !== sourceId || source.notation !== 'epc' ||
-        (!placingNode && !source.nodes.some(n => n.id === node.id && n.type === 'process'))) {
+    if (source?.id !== sourceId || source.notation !== sourceNotation ||
+        (!placingNode && !source.nodes.some(n => n.id === node.id && n.type === node.type))) {
       dialog.close(); return;
     }
     const creating = picker.value === '+';
@@ -1170,9 +1181,9 @@ function selectProcess(node, placingNode = false, onLinked) {
         const before = clone(source);
         try {
           await flush(sourceId);
-          if (pending.has(sourceId)) throw new Error('Сначала сохраните изменения EPC.');
+          if (pending.has(sourceId)) throw new Error('Сначала сохраните изменения диаграммы.');
           if (active() !== source || JSON.stringify(source) !== JSON.stringify(before)) {
-            throw new Error('Диаграмма изменилась. Выберите деятельность заново.');
+            throw new Error('Диаграмма изменилась. Выберите фигуру заново.');
           }
           const diagram = clone(before);
           update(diagram);
@@ -1203,7 +1214,7 @@ function selectProcess(node, placingNode = false, onLinked) {
 }
 function resolveImportedProcesses(id) {
   if (activeId !== id) return;
-  const node = active().nodes.find(n => n.type === 'process' && !processTarget(n));
+  const node = active().nodes.find(n => isProcessNode(n.type) && !processTarget(n));
   if (!node) return;
   selected = node.id;
   renderInspector();
