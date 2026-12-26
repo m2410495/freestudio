@@ -1,0 +1,2243 @@
+{
+  "settings": {
+    "name": "Учебный пример имитации",
+    "startDate": "2026-01-05T09:00",
+    "timeBin": 10,
+    "costBin": 10,
+    "horizon": 480,
+    "step": 1,
+    "seed": 1,
+    "instances": 20,
+    "arrival": {
+      "type": "constant",
+      "value": 8
+    },
+    "currency": "руб.",
+    "calendar": {
+      "start": 540,
+      "end": 1080,
+      "days": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ]
+    },
+    "resources": [
+      {
+        "id": "clerk",
+        "type": "work",
+        "name": "Оператор",
+        "cost": 600,
+        "capacity": 1
+      },
+      {
+        "id": "analyst",
+        "type": "work",
+        "name": "Специалист",
+        "cost": 900,
+        "capacity": 1
+      },
+      {
+        "id": "paper",
+        "type": "material",
+        "name": "Бланки",
+        "cost": 5,
+        "stock": 40,
+        "unit": "шт."
+      },
+      {
+        "id": "fee",
+        "type": "fixed",
+        "name": "Обработка в системе",
+        "cost": 10
+      },
+      {
+        "id": "product",
+        "type": "product",
+        "name": "Оформленная заявка",
+        "cost": 0,
+        "unit": "шт."
+      }
+    ],
+    "operations": {
+      "register": {
+        "duration": {
+          "type": "uniform",
+          "min": 4,
+          "max": 10
+        },
+        "delay": {
+          "type": "constant",
+          "value": 2
+        },
+        "cost": 0,
+        "priority": 0,
+        "resources": {
+          "clerk": 1,
+          "paper": 1
+        },
+        "outputs": {},
+        "costShares": {}
+      },
+      "check": {
+        "duration": {
+          "type": "triangular",
+          "min": 10,
+          "max": 20,
+          "mode": 15
+        },
+        "delay": {
+          "type": "constant",
+          "value": 0
+        },
+        "cost": 0,
+        "priority": 0,
+        "resources": {
+          "analyst": 1,
+          "fee": 1
+        },
+        "outputs": {
+          "product": 1
+        },
+        "costShares": {
+          "product": 100
+        }
+      }
+    },
+    "events": {},
+    "probabilities": {}
+  },
+  "warnings": [
+    "Затраты выпуска распределяются по явно заданной доле стоимости операции; полной калькуляции всей цепочки пока нет."
+  ],
+  "histograms": {
+    "time": [
+      {
+        "from": 20,
+        "to": 30,
+        "count": 2
+      },
+      {
+        "from": 30,
+        "to": 40,
+        "count": 1
+      },
+      {
+        "from": 40,
+        "to": 50,
+        "count": 1
+      },
+      {
+        "from": 50,
+        "to": 60,
+        "count": 2
+      },
+      {
+        "from": 60,
+        "to": 70,
+        "count": 1
+      },
+      {
+        "from": 70,
+        "to": 80,
+        "count": 1
+      },
+      {
+        "from": 80,
+        "to": 90,
+        "count": 1
+      },
+      {
+        "from": 90,
+        "to": 100,
+        "count": 1
+      },
+      {
+        "from": 100,
+        "to": 110,
+        "count": 1
+      },
+      {
+        "from": 110,
+        "to": 120,
+        "count": 1
+      },
+      {
+        "from": 120,
+        "to": 130,
+        "count": 2
+      },
+      {
+        "from": 130,
+        "to": 140,
+        "count": 2
+      },
+      {
+        "from": 140,
+        "to": 150,
+        "count": 1
+      },
+      {
+        "from": 150,
+        "to": 160,
+        "count": 2
+      },
+      {
+        "from": 160,
+        "to": 170,
+        "count": 1
+      }
+    ],
+    "cost": [
+      {
+        "from": 250,
+        "to": 260,
+        "count": 1
+      },
+      {
+        "from": 260,
+        "to": 270,
+        "count": 1
+      },
+      {
+        "from": 280,
+        "to": 290,
+        "count": 1
+      },
+      {
+        "from": 290,
+        "to": 300,
+        "count": 1
+      },
+      {
+        "from": 300,
+        "to": 310,
+        "count": 1
+      },
+      {
+        "from": 310,
+        "to": 320,
+        "count": 3
+      },
+      {
+        "from": 320,
+        "to": 330,
+        "count": 4
+      },
+      {
+        "from": 330,
+        "to": 340,
+        "count": 4
+      },
+      {
+        "from": 340,
+        "to": 350,
+        "count": 1
+      },
+      {
+        "from": 370,
+        "to": 380,
+        "count": 1
+      },
+      {
+        "from": 380,
+        "to": 390,
+        "count": 2
+      }
+    ]
+  },
+  "started": 20,
+  "completed": 20,
+  "unfinished": 0,
+  "blocked": 0,
+  "cycle": {
+    "count": 20,
+    "sum": 1909,
+    "min": 20,
+    "max": 164,
+    "mean": 95.45
+  },
+  "cost": {
+    "count": 20,
+    "sum": 6430,
+    "min": 255,
+    "max": 380,
+    "mean": 321.5
+  },
+  "totalCost": 6430,
+  "operations": [
+    {
+      "id": "register",
+      "name": "Зарегистрировать заявку",
+      "started": 20,
+      "completed": 20,
+      "duration": {
+        "count": 20,
+        "sum": 151,
+        "min": 5,
+        "max": 10,
+        "mean": 7.55
+      },
+      "waiting": {
+        "count": 20,
+        "sum": 41,
+        "min": 0,
+        "max": 8,
+        "mean": 2.05
+      },
+      "resourceWaiting": {
+        "count": 20,
+        "sum": 41,
+        "min": 0,
+        "max": 8,
+        "mean": 2.05
+      },
+      "materialWaiting": {
+        "count": 20,
+        "sum": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0
+      },
+      "calendarWaiting": {
+        "count": 20,
+        "sum": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0
+      },
+      "technicalWaiting": {
+        "count": 20,
+        "sum": 40,
+        "min": 2,
+        "max": 2,
+        "mean": 2
+      },
+      "cost": {
+        "count": 20,
+        "sum": 1610,
+        "min": 55,
+        "max": 105,
+        "mean": 80.5
+      },
+      "blocked": 0,
+      "peakQueue": 1,
+      "perCompletedCase": {
+        "count": 1,
+        "duration": 7.55,
+        "waiting": 2.05,
+        "tech": 2,
+        "work": 2.05,
+        "material": 0,
+        "calendar": 0,
+        "cost": 80.5
+      }
+    },
+    {
+      "id": "check",
+      "name": "Проверить и оформить заявку",
+      "started": 20,
+      "completed": 20,
+      "duration": {
+        "count": 20,
+        "sum": 308,
+        "min": 12,
+        "max": 19,
+        "mean": 15.4
+      },
+      "waiting": {
+        "count": 20,
+        "sum": 1369,
+        "min": 0,
+        "max": 135,
+        "mean": 68.45
+      },
+      "resourceWaiting": {
+        "count": 20,
+        "sum": 1369,
+        "min": 0,
+        "max": 135,
+        "mean": 68.45
+      },
+      "materialWaiting": {
+        "count": 20,
+        "sum": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0
+      },
+      "calendarWaiting": {
+        "count": 20,
+        "sum": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0
+      },
+      "technicalWaiting": {
+        "count": 20,
+        "sum": 0,
+        "min": 0,
+        "max": 0,
+        "mean": 0
+      },
+      "cost": {
+        "count": 20,
+        "sum": 4820,
+        "min": 190,
+        "max": 295,
+        "mean": 241
+      },
+      "blocked": 0,
+      "peakQueue": 9,
+      "perCompletedCase": {
+        "count": 1,
+        "duration": 15.4,
+        "waiting": 68.45,
+        "tech": 0,
+        "work": 68.45,
+        "material": 0,
+        "calendar": 0,
+        "cost": 241
+      }
+    }
+  ],
+  "resources": [
+    {
+      "name": "Оператор",
+      "id": "clerk",
+      "type": "work",
+      "perCompletedCase": {
+        "used": 7.55,
+        "cost": 75.5
+      },
+      "used": 151,
+      "produced": 0,
+      "productionCost": 0,
+      "cost": 1510,
+      "rate": 600,
+      "unit": null,
+      "availability": 480,
+      "peak": 1,
+      "remaining": null,
+      "capacity": 1,
+      "utilization": 31.458333333333332,
+      "queue": {
+        "meanLength": 0.08541666666666667,
+        "maxLength": 1,
+        "unfinished": 0,
+        "wait": {
+          "count": 9,
+          "sum": 41,
+          "min": 1,
+          "max": 8,
+          "mean": 4.555555555555555
+        }
+      }
+    },
+    {
+      "name": "Специалист",
+      "id": "analyst",
+      "type": "work",
+      "perCompletedCase": {
+        "used": 15.4,
+        "cost": 231
+      },
+      "used": 308,
+      "produced": 0,
+      "productionCost": 0,
+      "cost": 4620,
+      "rate": 900,
+      "unit": null,
+      "availability": 480,
+      "peak": 1,
+      "remaining": null,
+      "capacity": 1,
+      "utilization": 64.16666666666667,
+      "queue": {
+        "meanLength": 2.8520833333333333,
+        "maxLength": 9,
+        "unfinished": 0,
+        "wait": {
+          "count": 19,
+          "sum": 1369,
+          "min": 2,
+          "max": 135,
+          "mean": 72.05263157894737
+        }
+      }
+    },
+    {
+      "name": "Бланки",
+      "id": "paper",
+      "type": "material",
+      "perCompletedCase": {
+        "used": 1,
+        "cost": 5
+      },
+      "used": 20,
+      "produced": 0,
+      "productionCost": 0,
+      "cost": 100,
+      "rate": 5,
+      "unit": "шт.",
+      "availability": null,
+      "peak": 0,
+      "remaining": 20,
+      "capacity": null,
+      "utilization": null,
+      "queue": null
+    },
+    {
+      "name": "Обработка в системе",
+      "id": "fee",
+      "type": "fixed",
+      "perCompletedCase": {
+        "used": 1,
+        "cost": 10
+      },
+      "used": 20,
+      "produced": 0,
+      "productionCost": 0,
+      "cost": 200,
+      "rate": 10,
+      "unit": null,
+      "availability": null,
+      "peak": 0,
+      "remaining": null,
+      "capacity": null,
+      "utilization": null,
+      "queue": null
+    },
+    {
+      "name": "Оформленная заявка",
+      "id": "product",
+      "type": "product",
+      "perCompletedCase": {
+        "used": 0,
+        "cost": 0
+      },
+      "used": 0,
+      "produced": 20,
+      "productionCost": 4820,
+      "cost": 0,
+      "rate": 0,
+      "unit": "шт.",
+      "availability": null,
+      "peak": 0,
+      "remaining": null,
+      "capacity": null,
+      "utilization": null,
+      "queue": null
+    }
+  ],
+  "instances": [
+    {
+      "id": 1,
+      "started": 0,
+      "finished": 20,
+      "duration": 20,
+      "cost": 255,
+      "status": "Завершён"
+    },
+    {
+      "id": 2,
+      "started": 8,
+      "finished": 36,
+      "duration": 28,
+      "cost": 335,
+      "status": "Завершён"
+    },
+    {
+      "id": 3,
+      "started": 16,
+      "finished": 53,
+      "duration": 37,
+      "cost": 330,
+      "status": "Завершён"
+    },
+    {
+      "id": 4,
+      "started": 24,
+      "finished": 68,
+      "duration": 44,
+      "cost": 330,
+      "status": "Завершён"
+    },
+    {
+      "id": 5,
+      "started": 32,
+      "finished": 82,
+      "duration": 50,
+      "cost": 315,
+      "status": "Завершён"
+    },
+    {
+      "id": 6,
+      "started": 40,
+      "finished": 99,
+      "duration": 59,
+      "cost": 330,
+      "status": "Завершён"
+    },
+    {
+      "id": 7,
+      "started": 48,
+      "finished": 116,
+      "duration": 68,
+      "cost": 320,
+      "status": "Завершён"
+    },
+    {
+      "id": 8,
+      "started": 56,
+      "finished": 129,
+      "duration": 73,
+      "cost": 260,
+      "status": "Завершён"
+    },
+    {
+      "id": 9,
+      "started": 64,
+      "finished": 148,
+      "duration": 84,
+      "cost": 380,
+      "status": "Завершён"
+    },
+    {
+      "id": 10,
+      "started": 72,
+      "finished": 167,
+      "duration": 95,
+      "cost": 380,
+      "status": "Завершён"
+    },
+    {
+      "id": 11,
+      "started": 80,
+      "finished": 183,
+      "duration": 103,
+      "cost": 315,
+      "status": "Завершён"
+    },
+    {
+      "id": 12,
+      "started": 88,
+      "finished": 199,
+      "duration": 111,
+      "cost": 315,
+      "status": "Завершён"
+    },
+    {
+      "id": 13,
+      "started": 96,
+      "finished": 216,
+      "duration": 120,
+      "cost": 370,
+      "status": "Завершён"
+    },
+    {
+      "id": 14,
+      "started": 104,
+      "finished": 230,
+      "duration": 126,
+      "cost": 325,
+      "status": "Завершён"
+    },
+    {
+      "id": 15,
+      "started": 112,
+      "finished": 244,
+      "duration": 132,
+      "cost": 325,
+      "status": "Завершён"
+    },
+    {
+      "id": 16,
+      "started": 120,
+      "finished": 258,
+      "duration": 138,
+      "cost": 325,
+      "status": "Завершён"
+    },
+    {
+      "id": 17,
+      "started": 128,
+      "finished": 274,
+      "duration": 146,
+      "cost": 305,
+      "status": "Завершён"
+    },
+    {
+      "id": 18,
+      "started": 136,
+      "finished": 289,
+      "duration": 153,
+      "cost": 340,
+      "status": "Завершён"
+    },
+    {
+      "id": 19,
+      "started": 144,
+      "finished": 302,
+      "duration": 158,
+      "cost": 280,
+      "status": "Завершён"
+    },
+    {
+      "id": 20,
+      "started": 152,
+      "finished": 316,
+      "duration": 164,
+      "cost": 295,
+      "status": "Завершён"
+    }
+  ],
+  "segments": [
+    {
+      "instance": 1,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "queuedAt": 0,
+      "startedAt": 0,
+      "finishedAt": 6,
+      "plannedEnd": 6,
+      "delay": 2,
+      "resourceIds": [
+        "clerk",
+        "paper"
+      ]
+    },
+    {
+      "instance": 1,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "queuedAt": 8,
+      "startedAt": 8,
+      "finishedAt": 20,
+      "plannedEnd": 20,
+      "delay": 0,
+      "resourceIds": [
+        "analyst",
+        "fee"
+      ]
+    },
+    {
+      "instance": 2,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "queuedAt": 8,
+      "startedAt": 8,
+      "finishedAt": 16,
+      "plannedEnd": 16,
+      "delay": 2,
+      "resourceIds": [
+        "clerk",
+        "paper"
+      ]
+    },
+    {
+      "instance": 3,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "queuedAt": 16,
+      "startedAt": 16,
+      "finishedAt": 22,
+      "plannedEnd": 22,
+      "delay": 2,
+      "resourceIds": [
+        "clerk",
+        "paper"
+      ]
+    },
+    {
+      "instance": 2,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "queuedAt": 18,
+      "startedAt": 20,
+      "finishedAt": 36,
+      "plannedEnd": 36,
+      "delay": 0,
+      "resourceIds": [
+        "analyst",
+        "fee"
+      ]
+    },
+    {
+      "instance": 3,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "queuedAt": 24,
+      "startedAt": 36,
+      "finishedAt": 53,
+      "plannedEnd": 53,
+      "delay": 0,
+      "resourceIds": [
+        "analyst",
+        "fee"
+      ]
+    },
+    {
+      "instance": 4,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "queuedAt": 24,
+      "startedAt": 24,
+      "finishedAt": 33,
+      "plannedEnd": 33,
+      "delay": 2,
+      "resourceIds": [
+        "clerk",
+        "paper"
+      ]
+    },
+    {
+      "instance": 5,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "queuedAt": 32,
+      "startedAt": 33,
+      "finishedAt": 42,
+      "plannedEnd": 42,
+      "delay": 2,
+      "resourceIds": [
+        "clerk",
+        "paper"
+      ]
+    },
+    {
+      "instance": 4,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "queuedAt": 35,
+      "startedAt": 53,
+      "finishedAt": 68,
+      "plannedEnd": 68,
+      "delay": 0,
+      "resourceIds": [
+        "analyst",
+        "fee"
+      ]
+    },
+    {
+      "instance": 6,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "queuedAt": 40,
+      "startedAt": 42,
+      "finishedAt": 48,
+      "plannedEnd": 48,
+      "delay": 2,
+      "resourceIds": [
+        "clerk",
+        "paper"
+      ]
+    },
+    {
+      "instance": 5,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "queuedAt": 44,
+      "startedAt": 68,
+      "finishedAt": 82,
+      "plannedEnd": 82,
+      "delay": 0,
+      "resourceIds": [
+        "analyst",
+        "fee"
+      ]
+    },
+    {
+      "instance": 7,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "queuedAt": 48,
+      "startedAt": 48,
+      "finishedAt": 53,
+      "plannedEnd": 53,
+      "delay": 2,
+      "resourceIds": [
+        "clerk",
+        "paper"
+      ]
+    },
+    {
+      "instance": 6,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "queuedAt": 50,
+      "startedAt": 82,
+      "finishedAt": 99,
+      "plannedEnd": 99,
+      "delay": 0,
+      "resourceIds": [
+        "analyst",
+        "fee"
+      ]
+    },
+    {
+      "instance": 7,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "queuedAt": 55,
+      "startedAt": 99,
+      "finishedAt": 116,
+      "plannedEnd": 116,
+      "delay": 0,
+      "resourceIds": [
+        "analyst",
+        "fee"
+      ]
+    },
+    {
+      "instance": 8,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "queuedAt": 56,
+      "startedAt": 56,
+      "finishedAt": 61,
+      "plannedEnd": 61,
+      "delay": 2,
+      "resourceIds": [
+        "clerk",
+        "paper"
+      ]
+    },
+    {
+      "instance": 8,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "queuedAt": 63,
+      "startedAt": 116,
+      "finishedAt": 129,
+      "plannedEnd": 129,
+      "delay": 0,
+      "resourceIds": [
+        "analyst",
+        "fee"
+      ]
+    },
+    {
+      "instance": 9,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "queuedAt": 64,
+      "startedAt": 64,
+      "finishedAt": 72,
+      "plannedEnd": 72,
+      "delay": 2,
+      "resourceIds": [
+        "clerk",
+        "paper"
+      ]
+    },
+    {
+      "instance": 10,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "queuedAt": 72,
+      "startedAt": 72,
+      "finishedAt": 80,
+      "plannedEnd": 80,
+      "delay": 2,
+      "resourceIds": [
+        "clerk",
+        "paper"
+      ]
+    },
+    {
+      "instance": 9,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "queuedAt": 74,
+      "startedAt": 129,
+      "finishedAt": 148,
+      "plannedEnd": 148,
+      "delay": 0,
+      "resourceIds": [
+        "analyst",
+        "fee"
+      ]
+    },
+    {
+      "instance": 11,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "queuedAt": 80,
+      "startedAt": 80,
+      "finishedAt": 86,
+      "plannedEnd": 86,
+      "delay": 2,
+      "resourceIds": [
+        "clerk",
+        "paper"
+      ]
+    },
+    {
+      "instance": 10,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "queuedAt": 82,
+      "startedAt": 148,
+      "finishedAt": 167,
+      "plannedEnd": 167,
+      "delay": 0,
+      "resourceIds": [
+        "analyst",
+        "fee"
+      ]
+    },
+    {
+      "instance": 11,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "queuedAt": 88,
+      "startedAt": 167,
+      "finishedAt": 183,
+      "plannedEnd": 183,
+      "delay": 0,
+      "resourceIds": [
+        "analyst",
+        "fee"
+      ]
+    },
+    {
+      "instance": 12,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "queuedAt": 88,
+      "startedAt": 88,
+      "finishedAt": 94,
+      "plannedEnd": 94,
+      "delay": 2,
+      "resourceIds": [
+        "clerk",
+        "paper"
+      ]
+    },
+    {
+      "instance": 12,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "queuedAt": 96,
+      "startedAt": 183,
+      "finishedAt": 199,
+      "plannedEnd": 199,
+      "delay": 0,
+      "resourceIds": [
+        "analyst",
+        "fee"
+      ]
+    },
+    {
+      "instance": 13,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "queuedAt": 96,
+      "startedAt": 96,
+      "finishedAt": 106,
+      "plannedEnd": 106,
+      "delay": 2,
+      "resourceIds": [
+        "clerk",
+        "paper"
+      ]
+    },
+    {
+      "instance": 14,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "queuedAt": 104,
+      "startedAt": 106,
+      "finishedAt": 116,
+      "plannedEnd": 116,
+      "delay": 2,
+      "resourceIds": [
+        "clerk",
+        "paper"
+      ]
+    },
+    {
+      "instance": 13,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "queuedAt": 108,
+      "startedAt": 199,
+      "finishedAt": 216,
+      "plannedEnd": 216,
+      "delay": 0,
+      "resourceIds": [
+        "analyst",
+        "fee"
+      ]
+    },
+    {
+      "instance": 15,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "queuedAt": 112,
+      "startedAt": 116,
+      "finishedAt": 126,
+      "plannedEnd": 126,
+      "delay": 2,
+      "resourceIds": [
+        "clerk",
+        "paper"
+      ]
+    },
+    {
+      "instance": 14,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "queuedAt": 118,
+      "startedAt": 216,
+      "finishedAt": 230,
+      "plannedEnd": 230,
+      "delay": 0,
+      "resourceIds": [
+        "analyst",
+        "fee"
+      ]
+    },
+    {
+      "instance": 16,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "queuedAt": 120,
+      "startedAt": 126,
+      "finishedAt": 136,
+      "plannedEnd": 136,
+      "delay": 2,
+      "resourceIds": [
+        "clerk",
+        "paper"
+      ]
+    },
+    {
+      "instance": 15,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "queuedAt": 128,
+      "startedAt": 230,
+      "finishedAt": 244,
+      "plannedEnd": 244,
+      "delay": 0,
+      "resourceIds": [
+        "analyst",
+        "fee"
+      ]
+    },
+    {
+      "instance": 17,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "queuedAt": 128,
+      "startedAt": 136,
+      "finishedAt": 141,
+      "plannedEnd": 141,
+      "delay": 2,
+      "resourceIds": [
+        "clerk",
+        "paper"
+      ]
+    },
+    {
+      "instance": 18,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "queuedAt": 136,
+      "startedAt": 141,
+      "finishedAt": 151,
+      "plannedEnd": 151,
+      "delay": 2,
+      "resourceIds": [
+        "clerk",
+        "paper"
+      ]
+    },
+    {
+      "instance": 16,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "queuedAt": 138,
+      "startedAt": 244,
+      "finishedAt": 258,
+      "plannedEnd": 258,
+      "delay": 0,
+      "resourceIds": [
+        "analyst",
+        "fee"
+      ]
+    },
+    {
+      "instance": 17,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "queuedAt": 143,
+      "startedAt": 258,
+      "finishedAt": 274,
+      "plannedEnd": 274,
+      "delay": 0,
+      "resourceIds": [
+        "analyst",
+        "fee"
+      ]
+    },
+    {
+      "instance": 19,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "queuedAt": 144,
+      "startedAt": 151,
+      "finishedAt": 158,
+      "plannedEnd": 158,
+      "delay": 2,
+      "resourceIds": [
+        "clerk",
+        "paper"
+      ]
+    },
+    {
+      "instance": 20,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "queuedAt": 152,
+      "startedAt": 158,
+      "finishedAt": 165,
+      "plannedEnd": 165,
+      "delay": 2,
+      "resourceIds": [
+        "clerk",
+        "paper"
+      ]
+    },
+    {
+      "instance": 18,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "queuedAt": 153,
+      "startedAt": 274,
+      "finishedAt": 289,
+      "plannedEnd": 289,
+      "delay": 0,
+      "resourceIds": [
+        "analyst",
+        "fee"
+      ]
+    },
+    {
+      "instance": 19,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "queuedAt": 160,
+      "startedAt": 289,
+      "finishedAt": 302,
+      "plannedEnd": 302,
+      "delay": 0,
+      "resourceIds": [
+        "analyst",
+        "fee"
+      ]
+    },
+    {
+      "instance": 20,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "queuedAt": 167,
+      "startedAt": 302,
+      "finishedAt": 316,
+      "plannedEnd": 316,
+      "delay": 0,
+      "resourceIds": [
+        "analyst",
+        "fee"
+      ]
+    }
+  ],
+  "segmentsTruncated": false,
+  "chronology": [
+    {
+      "instance": 1,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "state": "В очереди",
+      "time": 0
+    },
+    {
+      "instance": 1,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "state": "Выполняется",
+      "time": 0
+    },
+    {
+      "instance": 1,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "state": "Выполнено",
+      "time": 6
+    },
+    {
+      "instance": 1,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "state": "В очереди",
+      "time": 8
+    },
+    {
+      "instance": 2,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "state": "В очереди",
+      "time": 8
+    },
+    {
+      "instance": 1,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "state": "Выполняется",
+      "time": 8
+    },
+    {
+      "instance": 2,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "state": "Выполняется",
+      "time": 8
+    },
+    {
+      "instance": 2,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "state": "Выполнено",
+      "time": 16
+    },
+    {
+      "instance": 3,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "state": "В очереди",
+      "time": 16
+    },
+    {
+      "instance": 3,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "state": "Выполняется",
+      "time": 16
+    },
+    {
+      "instance": 2,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "state": "В очереди",
+      "time": 18
+    },
+    {
+      "instance": 1,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "state": "Выполнено",
+      "time": 20
+    },
+    {
+      "instance": 1,
+      "nodeId": "end",
+      "operation": "Заявка оформлена",
+      "state": "Завершено",
+      "time": 20
+    },
+    {
+      "instance": 2,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "state": "Выполняется",
+      "time": 20
+    },
+    {
+      "instance": 3,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "state": "Выполнено",
+      "time": 22
+    },
+    {
+      "instance": 3,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "state": "В очереди",
+      "time": 24
+    },
+    {
+      "instance": 4,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "state": "В очереди",
+      "time": 24
+    },
+    {
+      "instance": 4,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "state": "Выполняется",
+      "time": 24
+    },
+    {
+      "instance": 5,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "state": "В очереди",
+      "time": 32
+    },
+    {
+      "instance": 4,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "state": "Выполнено",
+      "time": 33
+    },
+    {
+      "instance": 5,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "state": "Выполняется",
+      "time": 33
+    },
+    {
+      "instance": 4,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "state": "В очереди",
+      "time": 35
+    },
+    {
+      "instance": 2,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "state": "Выполнено",
+      "time": 36
+    },
+    {
+      "instance": 2,
+      "nodeId": "end",
+      "operation": "Заявка оформлена",
+      "state": "Завершено",
+      "time": 36
+    },
+    {
+      "instance": 3,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "state": "Выполняется",
+      "time": 36
+    },
+    {
+      "instance": 6,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "state": "В очереди",
+      "time": 40
+    },
+    {
+      "instance": 5,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "state": "Выполнено",
+      "time": 42
+    },
+    {
+      "instance": 6,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "state": "Выполняется",
+      "time": 42
+    },
+    {
+      "instance": 5,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "state": "В очереди",
+      "time": 44
+    },
+    {
+      "instance": 6,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "state": "Выполнено",
+      "time": 48
+    },
+    {
+      "instance": 7,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "state": "В очереди",
+      "time": 48
+    },
+    {
+      "instance": 7,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "state": "Выполняется",
+      "time": 48
+    },
+    {
+      "instance": 6,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "state": "В очереди",
+      "time": 50
+    },
+    {
+      "instance": 3,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "state": "Выполнено",
+      "time": 53
+    },
+    {
+      "instance": 7,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "state": "Выполнено",
+      "time": 53
+    },
+    {
+      "instance": 3,
+      "nodeId": "end",
+      "operation": "Заявка оформлена",
+      "state": "Завершено",
+      "time": 53
+    },
+    {
+      "instance": 4,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "state": "Выполняется",
+      "time": 53
+    },
+    {
+      "instance": 7,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "state": "В очереди",
+      "time": 55
+    },
+    {
+      "instance": 8,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "state": "В очереди",
+      "time": 56
+    },
+    {
+      "instance": 8,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "state": "Выполняется",
+      "time": 56
+    },
+    {
+      "instance": 8,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "state": "Выполнено",
+      "time": 61
+    },
+    {
+      "instance": 8,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "state": "В очереди",
+      "time": 63
+    },
+    {
+      "instance": 9,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "state": "В очереди",
+      "time": 64
+    },
+    {
+      "instance": 9,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "state": "Выполняется",
+      "time": 64
+    },
+    {
+      "instance": 4,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "state": "Выполнено",
+      "time": 68
+    },
+    {
+      "instance": 4,
+      "nodeId": "end",
+      "operation": "Заявка оформлена",
+      "state": "Завершено",
+      "time": 68
+    },
+    {
+      "instance": 5,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "state": "Выполняется",
+      "time": 68
+    },
+    {
+      "instance": 9,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "state": "Выполнено",
+      "time": 72
+    },
+    {
+      "instance": 10,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "state": "В очереди",
+      "time": 72
+    },
+    {
+      "instance": 10,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "state": "Выполняется",
+      "time": 72
+    },
+    {
+      "instance": 9,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "state": "В очереди",
+      "time": 74
+    },
+    {
+      "instance": 10,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "state": "Выполнено",
+      "time": 80
+    },
+    {
+      "instance": 11,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "state": "В очереди",
+      "time": 80
+    },
+    {
+      "instance": 11,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "state": "Выполняется",
+      "time": 80
+    },
+    {
+      "instance": 5,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "state": "Выполнено",
+      "time": 82
+    },
+    {
+      "instance": 10,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "state": "В очереди",
+      "time": 82
+    },
+    {
+      "instance": 5,
+      "nodeId": "end",
+      "operation": "Заявка оформлена",
+      "state": "Завершено",
+      "time": 82
+    },
+    {
+      "instance": 6,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "state": "Выполняется",
+      "time": 82
+    },
+    {
+      "instance": 11,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "state": "Выполнено",
+      "time": 86
+    },
+    {
+      "instance": 11,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "state": "В очереди",
+      "time": 88
+    },
+    {
+      "instance": 12,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "state": "В очереди",
+      "time": 88
+    },
+    {
+      "instance": 12,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "state": "Выполняется",
+      "time": 88
+    },
+    {
+      "instance": 12,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "state": "Выполнено",
+      "time": 94
+    },
+    {
+      "instance": 12,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "state": "В очереди",
+      "time": 96
+    },
+    {
+      "instance": 13,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "state": "В очереди",
+      "time": 96
+    },
+    {
+      "instance": 13,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "state": "Выполняется",
+      "time": 96
+    },
+    {
+      "instance": 6,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "state": "Выполнено",
+      "time": 99
+    },
+    {
+      "instance": 6,
+      "nodeId": "end",
+      "operation": "Заявка оформлена",
+      "state": "Завершено",
+      "time": 99
+    },
+    {
+      "instance": 7,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "state": "Выполняется",
+      "time": 99
+    },
+    {
+      "instance": 14,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "state": "В очереди",
+      "time": 104
+    },
+    {
+      "instance": 13,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "state": "Выполнено",
+      "time": 106
+    },
+    {
+      "instance": 14,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "state": "Выполняется",
+      "time": 106
+    },
+    {
+      "instance": 13,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "state": "В очереди",
+      "time": 108
+    },
+    {
+      "instance": 15,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "state": "В очереди",
+      "time": 112
+    },
+    {
+      "instance": 7,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "state": "Выполнено",
+      "time": 116
+    },
+    {
+      "instance": 14,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "state": "Выполнено",
+      "time": 116
+    },
+    {
+      "instance": 7,
+      "nodeId": "end",
+      "operation": "Заявка оформлена",
+      "state": "Завершено",
+      "time": 116
+    },
+    {
+      "instance": 8,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "state": "Выполняется",
+      "time": 116
+    },
+    {
+      "instance": 15,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "state": "Выполняется",
+      "time": 116
+    },
+    {
+      "instance": 14,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "state": "В очереди",
+      "time": 118
+    },
+    {
+      "instance": 16,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "state": "В очереди",
+      "time": 120
+    },
+    {
+      "instance": 15,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "state": "Выполнено",
+      "time": 126
+    },
+    {
+      "instance": 16,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "state": "Выполняется",
+      "time": 126
+    },
+    {
+      "instance": 15,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "state": "В очереди",
+      "time": 128
+    },
+    {
+      "instance": 17,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "state": "В очереди",
+      "time": 128
+    },
+    {
+      "instance": 8,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "state": "Выполнено",
+      "time": 129
+    },
+    {
+      "instance": 8,
+      "nodeId": "end",
+      "operation": "Заявка оформлена",
+      "state": "Завершено",
+      "time": 129
+    },
+    {
+      "instance": 9,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "state": "Выполняется",
+      "time": 129
+    },
+    {
+      "instance": 16,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "state": "Выполнено",
+      "time": 136
+    },
+    {
+      "instance": 18,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "state": "В очереди",
+      "time": 136
+    },
+    {
+      "instance": 17,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "state": "Выполняется",
+      "time": 136
+    },
+    {
+      "instance": 16,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "state": "В очереди",
+      "time": 138
+    },
+    {
+      "instance": 17,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "state": "Выполнено",
+      "time": 141
+    },
+    {
+      "instance": 18,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "state": "Выполняется",
+      "time": 141
+    },
+    {
+      "instance": 17,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "state": "В очереди",
+      "time": 143
+    },
+    {
+      "instance": 19,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "state": "В очереди",
+      "time": 144
+    },
+    {
+      "instance": 9,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "state": "Выполнено",
+      "time": 148
+    },
+    {
+      "instance": 9,
+      "nodeId": "end",
+      "operation": "Заявка оформлена",
+      "state": "Завершено",
+      "time": 148
+    },
+    {
+      "instance": 10,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "state": "Выполняется",
+      "time": 148
+    },
+    {
+      "instance": 18,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "state": "Выполнено",
+      "time": 151
+    },
+    {
+      "instance": 19,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "state": "Выполняется",
+      "time": 151
+    },
+    {
+      "instance": 20,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "state": "В очереди",
+      "time": 152
+    },
+    {
+      "instance": 18,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "state": "В очереди",
+      "time": 153
+    },
+    {
+      "instance": 19,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "state": "Выполнено",
+      "time": 158
+    },
+    {
+      "instance": 20,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "state": "Выполняется",
+      "time": 158
+    },
+    {
+      "instance": 19,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "state": "В очереди",
+      "time": 160
+    },
+    {
+      "instance": 20,
+      "nodeId": "register",
+      "operation": "Зарегистрировать заявку",
+      "state": "Выполнено",
+      "time": 165
+    },
+    {
+      "instance": 10,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "state": "Выполнено",
+      "time": 167
+    },
+    {
+      "instance": 20,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "state": "В очереди",
+      "time": 167
+    },
+    {
+      "instance": 10,
+      "nodeId": "end",
+      "operation": "Заявка оформлена",
+      "state": "Завершено",
+      "time": 167
+    },
+    {
+      "instance": 11,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "state": "Выполняется",
+      "time": 167
+    },
+    {
+      "instance": 11,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "state": "Выполнено",
+      "time": 183
+    },
+    {
+      "instance": 11,
+      "nodeId": "end",
+      "operation": "Заявка оформлена",
+      "state": "Завершено",
+      "time": 183
+    },
+    {
+      "instance": 12,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "state": "Выполняется",
+      "time": 183
+    },
+    {
+      "instance": 12,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "state": "Выполнено",
+      "time": 199
+    },
+    {
+      "instance": 12,
+      "nodeId": "end",
+      "operation": "Заявка оформлена",
+      "state": "Завершено",
+      "time": 199
+    },
+    {
+      "instance": 13,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "state": "Выполняется",
+      "time": 199
+    },
+    {
+      "instance": 13,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "state": "Выполнено",
+      "time": 216
+    },
+    {
+      "instance": 13,
+      "nodeId": "end",
+      "operation": "Заявка оформлена",
+      "state": "Завершено",
+      "time": 216
+    },
+    {
+      "instance": 14,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "state": "Выполняется",
+      "time": 216
+    },
+    {
+      "instance": 14,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "state": "Выполнено",
+      "time": 230
+    },
+    {
+      "instance": 14,
+      "nodeId": "end",
+      "operation": "Заявка оформлена",
+      "state": "Завершено",
+      "time": 230
+    },
+    {
+      "instance": 15,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "state": "Выполняется",
+      "time": 230
+    },
+    {
+      "instance": 15,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "state": "Выполнено",
+      "time": 244
+    },
+    {
+      "instance": 15,
+      "nodeId": "end",
+      "operation": "Заявка оформлена",
+      "state": "Завершено",
+      "time": 244
+    },
+    {
+      "instance": 16,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "state": "Выполняется",
+      "time": 244
+    },
+    {
+      "instance": 16,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "state": "Выполнено",
+      "time": 258
+    },
+    {
+      "instance": 16,
+      "nodeId": "end",
+      "operation": "Заявка оформлена",
+      "state": "Завершено",
+      "time": 258
+    },
+    {
+      "instance": 17,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "state": "Выполняется",
+      "time": 258
+    },
+    {
+      "instance": 17,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "state": "Выполнено",
+      "time": 274
+    },
+    {
+      "instance": 17,
+      "nodeId": "end",
+      "operation": "Заявка оформлена",
+      "state": "Завершено",
+      "time": 274
+    },
+    {
+      "instance": 18,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "state": "Выполняется",
+      "time": 274
+    },
+    {
+      "instance": 18,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "state": "Выполнено",
+      "time": 289
+    },
+    {
+      "instance": 18,
+      "nodeId": "end",
+      "operation": "Заявка оформлена",
+      "state": "Завершено",
+      "time": 289
+    },
+    {
+      "instance": 19,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "state": "Выполняется",
+      "time": 289
+    },
+    {
+      "instance": 19,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "state": "Выполнено",
+      "time": 302
+    },
+    {
+      "instance": 19,
+      "nodeId": "end",
+      "operation": "Заявка оформлена",
+      "state": "Завершено",
+      "time": 302
+    },
+    {
+      "instance": 20,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "state": "Выполняется",
+      "time": 302
+    },
+    {
+      "instance": 20,
+      "nodeId": "check",
+      "operation": "Проверить и оформить заявку",
+      "state": "Выполнено",
+      "time": 316
+    },
+    {
+      "instance": 20,
+      "nodeId": "end",
+      "operation": "Заявка оформлена",
+      "state": "Завершено",
+      "time": 316
+    }
+  ],
+  "chronologyTruncated": false
+}

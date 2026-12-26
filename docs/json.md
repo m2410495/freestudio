@@ -57,6 +57,7 @@
 | `notation` | Одно из значений `org`, `bpmn`, `epc`, `vad`, `idef0`. |
 | `title` | Название диаграммы, от 1 до 160 символов. |
 | `code` | Необязательный код процесса до 36 символов. В IDEF0 код определяется листом. |
+| `objectId` | Необязательный ID общего объекта справочника (процесс либо оргединица/группа для оргструктуры). |
 | `nodes` | Массив фигур, до 1000 элементов. Пустой массив допустим. |
 | `edges` | Массив связей, до 3000 элементов. Пустой массив допустим. |
 | `folderId` | Необязательный ID существующей папки для верхнеуровневой диаграммы. При импорте поле сбрасывается. |
@@ -77,19 +78,42 @@ ID состоят из латинских букв, цифр, дефисов и 
 
 | Нотация | Значения `type` |
 | --- | --- |
-| Оргструктура | `department`, `position` |
-| BPMN | `task`, `subprocess`, `start`, `intermediate`, `end`, `exclusive`, `parallel`, `data`, `lane` |
-| EPC | `event`, `function`, `process`, `xor`, `and`, `or`, `role`, `document`, `database`, `system` |
-| VAD | `vadFunction`, `vadGroup` |
-| IDEF0 | `activity`, `boundary`, `text` |
+| Оргструктура | `department`, `position`, `orgRole`, `externalUnit`, `orgGroup` |
+| BPMN | `task`, `subprocess`, `start`, `intermediate`, `end`, `boundaryEvent`, `exclusive`, `parallel`, `inclusive`, `complex`, `eventBased`, `data`, `datastore`, `pool`, `externalPool`, `collapsedPool`, `lane`, `annotation`, `risk` |
+| EPC | `event`, `function`, `process`, `interface`, `xor`, `and`, `or`, `role`, `document`, `database`, `system`, `material`, `information`, `systemModule`, `systemFunction`, `term`, `objectGroup`, `other`, `risk` |
+| VAD | `vadFunction`, `vadGroup`, `role`, `document`, `material`, `information`, `system`, `systemModule`, `systemFunction`, `database`, `term`, `objectGroup`, `other`, `risk` |
+| IDEF0 | `activity`, `boundary`, `text`, `externalReference`, `annotation` |
 
 `boundary` используется в сохранённых схемах IDEF0 как вспомогательная фигура на границе листа. Для новых схем, которые строятся через JSON или MCP, границу и свободные концы удобнее описывать прямо в стрелке.
 
 Текстовое поле IDEF0 `text` хранит комментарий в `label`. Для переноса строк используйте `\n`. Стрелки к текстовому полю не привязываются.
 
-Фигуры EPC `process` («Деятельность») и VAD `vadFunction` («Функция VAD») могут содержать `processId` с ID другой диаграммы любой нотации. Связанная фигура показывает её название и код. Для контекстного процесса IDEF0 используется `A0`, для листа декомпозиции — код листа. Поля фигуры `label` и `code` служат подписью, если связанный процесс недоступен. При импорте фигуры без доступной ссылки редактор предлагает выбрать или создать процесс.
+Фигуры `process` (EPC), `interface` (EPC), `vadFunction` (VAD), `subprocess`, `externalPool`, `collapsedPool` (BPMN) могут содержать `processId` с ID другой диаграммы. Связанная фигура показывает её название и код. Для контекстного процесса IDEF0 используется `A0`, для листа декомпозиции — код листа. Поля фигуры `label` и `code` служат подписью, если связанный процесс недоступен. Для вложенной имитации используйте `subprocess`/`process` с существующей ссылкой или родительскую связь IDEF0.
 
-В VAD порядок функций и их принадлежность к группам задаются расположением фигур. Передавайте пустой массив `edges`.
+В VAD принадлежность функций к группам определяется расположением; порядок можно задать явной связью `precedes`. Допустим и пустой массив `edges`, если на схеме только композиционная плитка.
+
+### Дополнительные свойства фигур и связей
+
+Все поля необязательны, регистр значений важен. Если свойство не задано, прежняя схема остаётся совместимой.
+
+| Поле | Типы фигур | Допустимые значения |
+| --- | --- | --- |
+| `taskKind` | BPMN `task` | `abstract`, `user`, `service`, `send`, `receive`, `manual`, `businessRule`, `script` |
+| `subprocessKind` | BPMN `subprocess` | `standard`, `event`, `transaction`, `adHoc` |
+| `loopKind` | BPMN `task`, `subprocess` | `none`, `standard`, `parallel`, `sequential` |
+| `compensation` | BPMN `task`, `subprocess` | `true` или `false` |
+| `eventKind` | BPMN `start`, `intermediate`, `end`, `boundaryEvent` | `none`, `message`, `timer`, `conditional`, `signal`, `multiple`, `parallelMultiple`, `escalation`, `error`, `link`, `compensation`, `terminate`, `cancel` |
+| `eventDirection` | BPMN `intermediate` | `catch`, `throw` |
+| `interrupting` | BPMN `start`, `boundaryEvent` | `true` или `false` |
+| `attachedTo` | BPMN `boundaryEvent` | ID задачи или подпроцесса на том же листе |
+| `attachmentSide`, `attachmentT` | BPMN `boundaryEvent` при `attachedTo` | `left`, `right`, `top`, `bottom`; `attachmentT` от 0 до 1. По умолчанию: `bottom`, `0.5`. |
+| `dataKind` | BPMN `data` | `none`, `input`, `output` |
+| `epcOrgKind` | EPC `role` | `position`, `department`, `role`, `external`, `group` |
+| `objectId` | Семантические фигуры, корень диаграммы, `simulation.resources[]` | Существующий ID объекта общего справочника. Совместимость проверяется по типу. |
+
+Пример граничного события: `{"id":"timeout","type":"boundaryEvent","label":"Истёк срок","x":280,"y":130,"w":36,"h":36,"eventKind":"timer","interrupting":false,"attachedTo":"verify","attachmentSide":"bottom","attachmentT":0.75}`. Фигура `verify` должна существовать на этом листе и быть задачей или подпроцессом. Координаты события автоматически уточняются по месту привязки.
+
+В стрелке IDEF0 можно задать `fromTunnel` и/или `toTunnel` (логические): знак туннеля будет отображён возле указанного конца. `externalReference` обозначает сущность за пределами модели; связь проходит до функционального блока. `annotation` — сноска без стрелок. Подробнее о [каталоге и ID объектов](catalog.md).
 
 ## Связи и точки крепления
 
@@ -97,12 +121,13 @@ ID состоят из латинских букв, цифр, дефисов и 
 
 | Нотация | Значения `kind` |
 | --- | --- |
-| Оргструктура | `hierarchy` — подчинение, `functional` — функциональная связь |
-| BPMN | `sequence` — поток управления, `message` — сообщение, `association` — ассоциация |
+| Оргструктура | `hierarchy`, `functional`, `assignment`, `membership`, `composition` |
+| BPMN | `sequence`, `conditional`, `default`, `message`, `association`, `directionalAssociation`, `riskInfluence`, `riskControl` |
 | EPC | `sequence` — поток управления, `association` — ассоциация |
+| VAD | `precedes`, `aggregation`, `association`, `usedBy`, `outputObject`, `isInput` |
 | IDEF0 | `input` — вход, `control` — управление, `output` — выход, `mechanism` — механизм |
 
-Между исполнителем и функцией EPC доступны дополнительные типы.
+Между исполнителем и функцией, деятельностью или интерфейсом EPC доступны дополнительные типы. Для функциональных объектов EPC доступны также `change`, `outputObject`, `createOutput`, `archiveObject`, `distributeObject`, `readObject`, `destroyObject`, `providesInput`, `isInput`, `usedBy`, `uses`, `provides`, `enables`, `develops`, `userOf`, `access`, `establishes`, `systemSupports`, `systemPerforms`, `riskInfluence`, `riskControl`.
 
 | Код | Тип |
 | --- | --- |
@@ -190,3 +215,7 @@ ID состоят из латинских букв, цифр, дефисов и 
 `assignments` принимает до 100 назначений. Допустимые значения `kind`: `owns`, `performs`, `informed_completion`, `supports`, `assists`, `approves`, `consults`, `decides`, `informed_exception`, `reports_results`, `technical_responsibility`, `it_responsibility`. Поле `object` назначения позволяет указать объект деятельности в формате ссылки `subject`. Оно используется при проверке нескольких владельцев IDEF0. Поле `code` назначения позволяет указать сокращение длиной до 20 символов. Если в эталоне сокращение отсутствует и пользователь его не указал, матрица выводит полное название отношения.
 
 `operation` принимает «Создание», «Использование», «Получение», «Передача», «Изменение» или «Утверждение». Остальные текстовые поля допускают до 4000 символов. `route` задаёт группу маршрута внутри документа. `external` служит для внешнего контрагента, `status` при отсутствии берётся из подписи стрелки. Разные объекты с одинаковым названием имеют разные ID.
+
+## Параметры имитации
+
+Необязательное свойство simulation описано в [формате данных имитации](simulation.md#формат-данных). При отсутствии поля существующие диаграммы работают без изменений.

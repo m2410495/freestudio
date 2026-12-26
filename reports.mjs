@@ -1,30 +1,33 @@
 import { idefPage, processCode, processCaption } from './model.mjs';
 import { reportCodes, responsibilityLabels } from './report-fields.mjs';
+import { simulationGraph, gatewayTypes } from './simulation.mjs';
+import {catalogIdentity} from './catalog.mjs';
+import {bpmnSequences,epcObjectKinds} from './notation-options.mjs';
 
 export const reportTypes = {
   description:{format:'docx',titles:{idef0:'Описание функции IDEF0',bpmn:'Описание процесса BPMN',epc:'Описание процесса EPC'}},
   children:{format:'docx',title:'Описание дочерних единиц деятельности'},
   descendants:{format:'docx',title:'Описание единицы деятельности и потомков'},
   sadt:{format:'docx',title:'Стрелки SADT'},
-  check:{format:'docx',title:'Проверка правильности построения диаграммы SADT'},
+  check:{format:'docx',titles:{idef0:'Проверка правильности построения диаграммы SADT',bpmn:'Проверка правильности построения диаграммы BPMN',epc:'Проверка правильности построения диаграммы EPC'}},
   roleMatrix:{format:'xlsx',title:'Матрица ответственности единицы деятельности с ролями'},
   regulation:{format:'docx',titles:{idef0:'Регламент функции IDEF0',bpmn:'Регламент процесса BPMN',epc:'Регламент процесса EPC'}},
   documents:{format:'docx',title:'Документооборот единицы деятельности'},
   matrix:{format:'xlsx',title:'Матрица ответственности единицы деятельности'},
   department:{format:'docx',title:'Положение о подразделении'},
   position:{format:'docx',title:'Должностная инструкция'},
-  subject:{format:'xlsx',title:'Матрица ответственности субъекта'},
+  subject:{format:'xlsx',title:'Матрица ответственности оргединицы'},
 };
 const activities = {
   idef0:['activity'], bpmn:['task','subprocess'], epc:['function','process'], org:[], vad:[],
 };
-const subjectTypes = ['department','position','role','lane','system'];
-const dataTypes = ['document','data','database'];
+const subjectTypes = ['department','position','orgRole','externalUnit','orgGroup','role','lane','pool','externalPool','collapsedPool','system','systemModule','systemFunction'];
+const dataTypes = ['document','data','database','datastore','material','information','system','systemModule','systemFunction','term','objectGroup','other'];
 export function availableReports(diagram) {
   if (diagram.notation === 'org') return ['department','position','subject'].filter(id =>
     diagram.nodes.some(n => id === 'subject' || n.type === id));
   if (!['idef0','bpmn','epc'].includes(diagram.notation)) return [];
-  return ['description','documents','matrix','regulation','children','descendants','roleMatrix',...(diagram.notation === 'idef0' ? ['sadt','check'] : [])];
+  return ['description','documents','matrix','regulation','children','descendants','roleMatrix','check',...(diagram.notation === 'idef0' ? ['sadt'] : [])];
 }
 export function reportTitle(id, notation) {
   const entry = reportTypes[id];
@@ -48,7 +51,7 @@ function processOrder(d) {
   const index = new Map(d.nodes.map(n => [n.id,n]));
   const outgoing = new Map(), incoming = new Set();
   for (const e of d.edges) {
-    if (e.kind !== 'sequence') continue;
+    if (!bpmnSequences.has(e.kind)) continue;
     if (!outgoing.has(e.from)) outgoing.set(e.from,[]);
     outgoing.get(e.from).push(e.to);
     incoming.add(e.to);
@@ -79,14 +82,14 @@ function normalize(diagrams) {
     return node ? {d:diagram,n:node} : null;
   };
   function canonical(d,n,kind) {
-    const allowed = kind === 'subject' ? subjectTypes : [...dataTypes,'boundary'];
+    const allowed = kind === 'subject' ? subjectTypes : [...dataTypes,'boundary','externalReference'];
     const visited = new Set();
     while (n && allowed.includes(n.type)) {
       const id = identity(d,n);
       if (visited.has(id)) return null;
       visited.add(id);
       const ref = n.report?.[kind];
-      if (!ref) return {id,name:n.label,d,n};
+      if (!ref) return {id:catalogIdentity(d,n),name:n.label,d,n};
       const next = lookup(d,ref);
       if (!next) return null;
       ({d,n} = next);
@@ -121,33 +124,37 @@ function normalize(diagrams) {
         }
       }
       if (entry.n?.report?.laneId) addRole(entry,canonical(d,index.get(entry.n.report.laneId),'subject'),'performs');
+      else if (d.notation === 'bpmn' && entry.n && !entry.roles.some(r=>r.kind === 'performs')) {
+        const n=entry.n,lanes=d.nodes.filter(l=>l.type==='lane'&&n.x>=l.x&&n.y>=l.y&&n.x+n.w<=l.x+l.w&&n.y+n.h<=l.y+l.h);
+        if(lanes.length===1) addRole(entry,canonical(d,lanes[0],'subject'),'performs');
+      }
     }
     for (const e of d.edges) {
       const a = index.get(e.from), b = index.get(e.to);
       const from = a && entries.get(identity(d,a)), to = b && entries.get(identity(d,b));
       if (d.notation === 'epc' && Object.hasOwn(responsibilityLabels,e.kind)) {
         const subject = from ? b : a;
-        if (subject?.type === 'role') addRole(from ?? to,canonical(d,subject,'subject'),e.kind);
+        if (subjectTypes.includes(subject?.type)) addRole(from ?? to,canonical(d,subject,'subject'),e.kind);
         continue;
       }
+      if(d.notation==='epc'&&['systemSupports','systemPerforms'].includes(e.kind)){const subject=from?b:a;addRole(from??to,canonical(d,subject,'subject'),e.kind==='systemPerforms'?'performs':'supports');}
       const explicit = lookup(d,e.report?.document);
       const object = [a,b].find(n => dataTypes.includes(n?.type) ||
-        (n?.type === 'boundary' && (n.report?.document || n.report?.objectType)));
+        (['boundary','externalReference'].includes(n?.type) && (n.report?.document || n.report?.objectType)));
       const document = explicit ? canonical(explicit.d,explicit.n,'document') :
-        !e.report?.document && object && object.type !== 'database' &&
-        (object.type !== 'boundary' || object.report.document || object.report.objectType.toLowerCase() === 'документ') ?
+        !e.report?.document && object && (['data','document'].includes(object.type) || object.report?.document || field(object,'objectType').toLowerCase() === 'документ') ?
           canonical(d,object,'document') : null;
       const idef = d.notation === 'idef0' && e.kind !== 'mechanism';
-      const dataFlow = e.kind === 'message' || (e.kind === 'association' && (document || object));
+      const dataFlow = e.kind === 'message' || ((['association','directionalAssociation'].includes(e.kind)||Object.hasOwn(epcObjectKinds,e.kind)) && (document || object));
       if (!idef && !dataFlow) continue;
       const transfer = (entry, direction, peer) => {
         const external = field(e,'external');
         const other = peer?.type === 'activity' || activities[d.notation].includes(peer?.type) ?
-          caption(d,peer) : external || (peer && !object && peer.type === 'boundary' ? peer.label : '');
+          caption(d,peer) : external || (peer && !object && ['boundary','externalReference','collapsedPool','externalPool'].includes(peer.type) ? peer.label : '');
         const flow = {id:identity(d,e),edge:e,entry,direction,other,document,
-          objectType:field(document?.n ?? object,'objectType'),name:e.label || document?.name || object?.label || '',
+          objectType:field(document?.n ?? object,'objectType'),name:Object.hasOwn(epcObjectKinds,e.kind)?document?.name || object?.label || e.label || '':e.label || document?.name || object?.label || '',
           status:field(e,'status') || e.label,route:field(e,'route'),operation:field(e,'operation') ||
-            (direction === 'control' ? 'Управление' :
+            (Object.hasOwn(epcObjectKinds,e.kind)?epcObjectKinds[e.kind]:direction === 'control' ? 'Управление' :
               e.kind === 'message' ? (direction === 'out' ? 'Передача' : 'Получение') : (direction === 'out' ? 'Выход' : 'Вход'))};
         entry.flows.push(flow);
         if (entry !== root && !(from && to)) root.flows.push(flow);
@@ -219,7 +226,7 @@ function description(d,list,pictures) {
   const idef = d.notation === 'idef0', unit = idef ? 'функции' : 'процесса';
   const performers = roles(root,'performs') || roles({roles:children.flatMap(c => c.roles)},'performs');
   const sections = [
-    ...pictures.map((diagram,index) => ({diagram,heading:d.notation === 'epc' && !index ? 'Диаграмма EPC' : ''})),
+    ...pictures.map((diagram,index) => ({diagram,heading:d.notation === 'epc' && !index ? 'Диаграмма ЕРС' : ''})),
     ...section('Владелец '+unit,roles(root,'owns')),
     ...section('Исполнители '+unit,performers && 'Оргединицы, выполняющие '+(idef ? 'функцию' : 'процесс')+':\n'+performers),
     ...section('Содержание '+unit,root.props.description),
@@ -233,12 +240,12 @@ function description(d,list,pictures) {
   ]) {
     const records = root.flows.filter(f => f.direction === direction);
     if (records.length) sections.push(table(heading,['№',label,'Объекты',peer],
-      records.map((f,i) => [i+1,f.name,f.document?.name || f.objectType || '',f.other]),[5,32,31,32]));
+      records.map((f,i) => [i+1,f.name,f.document?.name || f.objectType || '',f.other]),idef ? [3.5,24.26,25.98,46.26] : [5,32,31,32]));
   }
   if (children.length) sections.push(table(idef ? 'Описание подфункций' : 'Описание подпроцессов',
     ['№',idef ? 'Функция' : 'Процесс',...(idef ? ['Владелец'] : []),'Исполнители','Входы','Выходы'],
     children.map((c,i) => [i+1,c.name,...(idef ? [roles(c,'owns')] : []),roles(c,'performs'),names(c,'in'),names(c,'out')]),
-    idef ? [4,23,15,16,21,21] : [4,24,22,25,25]));
+    idef ? [4.32,14.82,11.10,12.06,32.42,25.28] : [3.66,14.56,14.56,33.06,34.16]));
   return sections;
 }
 
@@ -418,33 +425,40 @@ function regulation(d,list,pictures) {
 }
 
 function documents(list) {
-  const groups = new Map(), seen = new Set();
+  const groups = new Map(), seen = new Set(), actual=new Map(list.map(e=>[e.id,e])), records=[];
+  // Deduplicate root aliases while retaining the actual operation and its parent.
   for (const entry of list) {
     for (const f of entry.flows) {
       if (!f.document) continue;
       const key = f.id+'/'+f.entry.id+'/'+f.direction;
       if (seen.has(key)) continue;
       seen.add(key);
-      if (!groups.has(f.document.id)) groups.set(f.document.id,{document:f.document,routes:new Map()});
-      const group = groups.get(f.document.id);
-      const route = f.route;
-      if (!group.routes.has(route)) group.routes.set(route,[]);
-      const rows = group.routes.get(route);
-      rows.push([1,entry.parentName ?? list[0].name,
-        f.entry.n && f.entry.id !== list[0].id ? f.entry.name : '',
-        roles(f.entry,'performs') || roles(entry,'performs'),field(f.entry.n ?? f.entry.d,'deadline') || entry.props.deadline,
-        f.operation,f.status,f.other]);
+      const operation=actual.get(f.entry.id)??entry;
+      records.push({f,operation,parent:operation.parentName??list[0].name});
     }
   }
-  return [...groups.values()].flatMap(({document,routes},index) => [...routes].map(([route,rows],i) => ({
-    ...table(i === 0 ? (index+1)+'.   '+document.name : '',
+  for(const record of records){
+    const {f,operation,parent}=record;
+    if(!groups.has(f.document.id))groups.set(f.document.id,{document:f.document,routes:new Map()});
+    const group=groups.get(f.document.id);
+    // A BS6 table belongs to a concrete process/route, not to an arbitrary document name.
+    const routeKey=JSON.stringify([parent,f.route]);
+    if(!group.routes.has(routeKey))group.routes.set(routeKey,{route:f.route,rows:[]});
+    const peer=f.other||[...new Set(records.filter(r=>r.f.document.id===f.document.id&&r.operation.id!==operation.id&&
+      (f.direction==='out'?r.f.direction!=='out':r.f.direction==='out')&&(!f.route||r.f.route===f.route)).map(r=>r.operation.name))].join('\n');
+    const {rows}=group.routes.get(routeKey);
+    rows.push(['1.',parent,operation.n && operation.id!==list[0].id?operation.name:'',
+      roles(operation,'performs'),field(operation.n??operation.d,'deadline')||operation.props.deadline,
+      f.operation,f.status,peer]);
+  }
+  return [...groups.values()].sort((a,b)=>a.document.name.localeCompare(b.document.name,'ru')).flatMap(({document,routes}) => [...routes.values()].map(({route,rows},i) => ({
+    ...table(i===0?document.name:'',
       ['№','Единица деятельности','Дочерняя единица деятельности','Исполнитель','Требования к срокам',
-        'Тип связи с документом','Статус документа (Название стрелки)','Передано/получено единицей деятельности'],
-      rows,[4,11,16,16,13,10,12,18]),
-    route:route || (routes.size > 1 ? '' : 'Маршрут № 1'), mergeRoute:true,
+        'Тип связи с документом','Статус документа (Название стрелки)','Предыдущая/Следующая единица деятельности'],
+      rows,[3.62,10.72,16.42,16.54,12.78,10.42,11.92,17.58]),
+    route,mergeRoute:true,
   })));
 }
-
 function matrix(list,groupRoles = false) {
   const columns = new Map(), legend = new Map(), rows = [];
   for (const entry of list) {
@@ -475,7 +489,7 @@ function subjectMatrix(diagram,target,depth,model) {
   function visit(id,level) {
     if (level > depth || seen.has(id)) return;
     seen.add(id);
-    subjects.push({id:identity(diagram,org.get(id)),name:'  '.repeat(level)+org.get(id).label});
+    subjects.push({id:catalogIdentity(diagram,org.get(id)),name:'  '.repeat(level)+org.get(id).label});
     for (const child of hierarchy.get(id) ?? []) visit(child,level+1);
   }
   visit(target.id,0);
@@ -512,7 +526,7 @@ function orgSections(d,n,model) {
     .map(e => byId.get(incoming ? e.from : e.to)?.label));
   const manager = model.lookup(d,n.report?.manager);
   const related = kind => lines([...model.entries.values()].filter(entry =>
-    entry.roles.some(a => a.id === identity(d,n) && a.kind === kind)).map(entry => entry.name));
+    entry.roles.some(a => a.id === catalogIdentity(d,n) && a.kind === kind)).map(entry => entry.name));
   const owned = related('owns'), performed = related('performs');
   const admin = labels('hierarchy',true), functional = labels('functional',true);
   const general = {heading:'1. Общие положения',text:field(n,'description')};
@@ -547,6 +561,36 @@ function orgSections(d,n,model) {
   ];
 }
 
+// Validates the control-flow graph without running or sampling simulation.
+function checkControlFlow(d,pictures) {
+  const relevant=pictures.filter(x=>['bpmn','epc'].includes(x.notation));
+  return relevant.flatMap(diagram=>{
+    const g=simulationGraph(diagram), issues=[];
+    const issue=(rule,text)=>issues.push({text:rule,result:text,issue:true});
+    const ok=(rule,text)=>issues.push({text:rule,result:text});
+    const test=(rule,values)=>values.length?issue(rule,values.join('\n')):ok(rule,'Нарушений не обнаружено.');
+    const captionNode=n=>n.label||n.id;
+    test('Наличие начального события',g.starts.length?[]:['Начальное событие отсутствует.']);
+    const ends=g.nodes.filter(n=>!g.out.get(n.id).length&&(diagram.notation==='epc'?n.type==='event':n.type==='end'));
+    test('Наличие конечного события',ends.length?[]:['Конечное событие отсутствует.']);
+    test('Допустимые концы потока управления',diagram.edges.filter(e=>e.kind==='sequence'&&(!g.map.has(e.from)||!g.map.has(e.to))).map(e=>e.label||e.id));
+    const reachable=new Set(),queue=g.starts.map(n=>n.id);
+    for(let i=0;i<queue.length;i++){const id=queue[i];if(reachable.has(id))continue;reachable.add(id);queue.push(...g.out.get(id).map(e=>e.to));}
+    test('Достижимость элементов от начальных событий',g.nodes.filter(n=>!reachable.has(n.id)).map(captionNode));
+    const exits=new Set(),back=ends.map(n=>n.id);
+    for(let i=0;i<back.length;i++){const id=back[i];if(exits.has(id))continue;exits.add(id);back.push(...g.incoming.get(id).map(e=>e.from));}
+    test('Достижимость конечных событий',g.nodes.filter(n=>!exits.has(n.id)).map(captionNode));
+    test('Связи начальных и конечных событий',g.nodes.filter(n=>diagram.notation==='bpmn'&&(n.type==='start'&&g.incoming.get(n.id).length||n.type==='end'&&g.out.get(n.id).length)).map(captionNode));
+    test('Логические операторы имеют необходимые связи',g.nodes.filter(n=>gatewayTypes.has(n.type)&&(!g.incoming.get(n.id).length||!g.out.get(n.id).length||(g.incoming.get(n.id).length===1&&g.out.get(n.id).length===1))).map(captionNode));
+    test('Ветвление потока управления',g.nodes.filter(n=>!gatewayTypes.has(n.type)&&g.out.get(n.id).length>1).map(captionNode));
+    if(diagram.notation==='epc'){
+      const invalid=g.edges.filter(e=>{const a=g.map.get(e.from),b=g.map.get(e.to);return (a.type==='event'&&b.type==='event')||(['function','process'].includes(a.type)&&['function','process'].includes(b.type));});
+      test('Чередование событий и функций EPC',invalid.map(e=>captionNode(g.map.get(e.from))+' → '+captionNode(g.map.get(e.to))));
+    }
+    return [{heading:diagram.title},...issues];
+  });
+}
+
 export function buildReport(diagrams,{diagramId,type,targetId,depth = 1}) {
   const d = diagrams.find(d => d.id === diagramId);
   if (!d || !availableReports(d).includes(type)) throw new Error('Отчёт недоступен для этой диаграммы.');
@@ -557,7 +601,7 @@ export function buildReport(diagrams,{diagramId,type,targetId,depth = 1}) {
   const title = reportTitle(type,d.notation);
   const name = caption(d,target);
   const {format} = reportTypes[type];
-  const base = {title,name,format,type,notation:d.notation,company:field(d,'company')};
+  const base = {title,name,code:target?.code || (target ? '' : processCode(d)),format,type,notation:d.notation,company:field(d,'company')};
   if (type === 'subject') return {...base,...subjectMatrix(d,target,depth,model)};
   if (target) {
     const department = target.type === 'position' && d.edges.find(e =>
@@ -567,7 +611,7 @@ export function buildReport(diagrams,{diagramId,type,targetId,depth = 1}) {
   }
   const {list,pictures} = collect(model,d,depth);
   if (type === 'matrix' || type === 'roleMatrix') return {...base,...matrix(list,type === 'roleMatrix')};
-  if (type === 'check') return {...base,sections:checkSadt(d,list,pictures)};
+  if (type === 'check') return {...base,sections:d.notation === 'idef0' ? checkSadt(d,list,pictures) : checkControlFlow(d,pictures)};
   if (type === 'children') return {...base,sections:childFlows(list)};
   if (type === 'sadt') return {...base,sections:sadtArrows(pictures)};
   if (type === 'descendants') return {...base,sections:descendantSections(list,pictures)};

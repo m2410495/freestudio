@@ -8,7 +8,7 @@ from openpyxl import load_workbook
 
 folder = Path(__file__).resolve().parents[1] / "reports-examples"
 files = sorted(folder.glob("*.docx")) + sorted(folder.glob("*.xlsx"))
-assert len(files) == 26
+assert len(files) == 28
 
 for path in files:
     with ZipFile(path) as archive:

@@ -1,2 +1,5 @@
 /data/
 /references/
+
+# Local vendor reference documents (not included in distributable source)
+/bs6_reports_references/Simulation/

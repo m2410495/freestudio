@@ -1,21 +1,23 @@
 import { normalizeReport, reportKeys } from './report-fields.mjs';
+import { normalizeSimulation } from './simulation.mjs';
+import { epcObjectKinds,bpmnRiskKinds,normalizeNotationNode,normalizeNotationEdge,syncBoundaryEvents,bpmnActivities } from './notation-options.mjs';
 
 export const types = {
   org: { label: 'Оргструктура', icon: 'org', color: '#5267d8', shapes: {
-    department: ['Подразделение', 120, 60, '#e8eef7'], position: ['Должность', 120, 60, '#ffffff'],
+    department: ['Подразделение', 120, 60, '#e8eef7'], position: ['Должность', 120, 60, '#ffffff'], orgRole: ['Роль',120,60,'#ffffff'], externalUnit: ['Внешняя оргединица',120,60,'#ffffff'], orgGroup: ['Группа оргединиц',420,180,'#ffffff'],
   }},
   bpmn: { label: 'BPMN', icon: 'flow', color: '#327ac0', shapes: {
-    task: ['Задача', 144, 66, '#e8eef7'], subprocess: ['Подпроцесс', 144, 66, '#e8eef7'], start: ['Старт', 36, 36, '#a0fb6d'], intermediate: ['Событие', 36, 36, '#fff890'], end: ['Конец', 36, 36, '#ff866e'], exclusive: ['Шлюз XOR', 52, 52, '#fff890'], parallel: ['Шлюз AND', 52, 52, '#fff890'], data: ['Данные', 42, 52, '#aebfd3'], lane: ['Дорожка', 640, 154, '#fdfdff'],
+    task: ['Задача', 144, 66, '#e8eef7'], subprocess: ['Подпроцесс', 144, 66, '#e8eef7'], start: ['Старт', 36, 36, '#a0fb6d'], intermediate: ['Событие', 36, 36, '#fff890'], end: ['Конец', 36, 36, '#ff866e'], exclusive: ['Шлюз XOR', 52, 52, '#fff890'], parallel: ['Шлюз AND', 52, 52, '#fff890'], data: ['Данные', 42, 52, '#aebfd3'], lane: ['Дорожка', 640, 154, '#fdfdff'], inclusive: ['Шлюз OR',52,52,'#fff890'], complex: ['Комплексный шлюз',52,52,'#fff890'], eventBased: ['Шлюз по событиям',52,52,'#fff890'], boundaryEvent: ['Граничное событие',36,36,'#fff890'], pool: ['Основной пул',760,340,'#ffffff'], externalPool: ['Развернутый пул',760,340,'#ffffff'], collapsedPool: ['Свернутый пул',380,65,'#ffffff'], datastore: ['Хранилище данных',56,60,'#aebfd3'], annotation: ['Сноска',160,60,'transparent'], risk: ['Риск',120,64,'#ffd9d9'],
   }},
   epc: { label: 'EPC', icon: 'hex', color: '#2d986e', shapes: {
-    event: ['Событие', 164, 60, '#f4b9ed'], function: ['Функция', 164, 60, '#88fc7d'], process: ['Деятельность', 194, 130, '#ffffff'], xor: ['XOR', 38, 38, '#ececec'], and: ['AND', 38, 38, '#ececec'], or: ['OR', 38, 38, '#ececec'], role: ['Исполнитель', 140, 62, '#fffb8c'], document: ['Документ', 126, 62, '#aebfd3'], database: ['База данных', 126, 64, '#aebfd3'], system: ['ИТ-система', 126, 62, '#f5ae77'],
+    event: ['Событие', 164, 60, '#f4b9ed'], function: ['Функция', 164, 60, '#88fc7d'], process: ['Деятельность', 194, 130, '#ffffff'], xor: ['XOR', 38, 38, '#ececec'], and: ['AND', 38, 38, '#ececec'], or: ['OR', 38, 38, '#ececec'], role: ['Исполнитель', 140, 62, '#fffb8c'], document: ['Документ', 126, 62, '#aebfd3'], database: ['База данных', 126, 64, '#aebfd3'], system: ['ИТ-система', 126, 62, '#f5ae77'], interface: ['Интерфейс процесса',164,62,'#88fc7d'], material: ['Материальный объект',126,62,'#aebfd3'], information: ['Информация',126,62,'#aebfd3'], systemModule: ['Модуль информационной системы',126,62,'#f5ae77'], systemFunction: ['Функция информационной системы',126,62,'#f5ae77'], term: ['Термин',126,62,'#e1e3e7'], objectGroup: ['Группа объектов',126,62,'#aebfd3'], other: ['Прочее',126,62,'#aebfd3'], risk: ['Риск',120,64,'#ffd9d9'],
   }},
   vad: { label: 'VAD', icon: 'vad', color: '#5267a0', shapes: {
-    vadFunction: ['Функция VAD', 162, 90, '#e8eef7'], vadGroup: ['Функция VAD группа', 540, 180, '#ffffff'],
+    vadFunction: ['Функция VAD', 162, 90, '#e8eef7'], vadGroup: ['Функция VAD группа', 540, 180, '#ffffff'], role:['Оргединица',140,62,'#fffb8c'], document:['Документ',126,62,'#aebfd3'], material:['Материальный объект',126,62,'#aebfd3'], information:['Информация',126,62,'#aebfd3'], system:['ИТ-система',126,62,'#f5ae77'], systemModule:['Модуль информационной системы',126,62,'#f5ae77'], systemFunction:['Функция информационной системы',126,62,'#f5ae77'], database:['База данных',126,64,'#aebfd3'], term:['Термин',126,62,'#e1e3e7'], objectGroup:['Группа объектов',126,62,'#aebfd3'], other:['Прочее',126,62,'#aebfd3'], risk:['Риск',120,64,'#ffd9d9'],
   }},
   idef0: { label: 'IDEF0', icon: 'box', color: '#b77644', shapes: {
     activity: ['Функциональный блок', 164, 85, '#e8eef7'], boundary: ['Граница стрелки', 110, 30, '#ffffff'],
-    text: ['Текстовое поле', 180, 54, 'transparent'],
+    text: ['Текстовое поле', 180, 54, 'transparent'], externalReference:['Внешняя ссылка',120,45,'#ffffff'], annotation:['Сноска',160,60,'transparent'],
   }},
 };
 export const epcRoleKinds = {
@@ -32,10 +34,10 @@ export const epcRoleKinds = {
   owns: 'является владельцем',
 };
 export const edgeKinds = {
-  org: { hierarchy: 'Подчинение', functional: 'Функциональная связь' },
-  bpmn: { sequence: 'Поток управления', message: 'Поток сообщений', association: 'Ассоциация' },
-  epc: { sequence: 'Поток управления', association: 'Ассоциация', ...epcRoleKinds },
-  vad: {},
+  org: { hierarchy: 'Подчинение', functional: 'Функциональная связь', assignment:'Назначение на роль', membership:'Вхождение в группу', composition:'Состав' },
+  bpmn: { sequence: 'Поток управления', conditional:'Условный поток управления', default:'Поток управления по умолчанию', message: 'Поток сообщений', association: 'Ассоциация', directionalAssociation:'Направленная ассоциация', ...bpmnRiskKinds },
+  epc: { sequence: 'Поток управления', association: 'Ассоциация', ...epcRoleKinds, ...epcObjectKinds },
+  vad: {precedes:'Предшествует',aggregation:'Агрегация',association:'Ассоциация',usedBy:'Используется',outputObject:'Имеет на выходе',isInput:'Является входом для'},
   idef0: { input: 'Вход', control: 'Управление', output: 'Выход', mechanism: 'Механизм' },
 };
 export function diagramStatistics(d) {
@@ -69,7 +71,7 @@ const idefBaseCode = d => d.parent?.code ?? d.rootCode;
 export const idefPage = d => idefBaseCode(d) === undefined ? 'A-0' : 'A' + idefBaseCode(d);
 export const processCode = d => d.notation === 'idef0' ? 'A' + (idefBaseCode(d) ?? '0') : d.code ?? '';
 export const processCaption = (label,code) => [code,label].filter(Boolean).join(' ');
-export const isProcessNode = type => ['process','vadFunction','subprocess'].includes(type);
+export const isProcessNode = type => ['process','vadFunction','subprocess','interface','externalPool','collapsedPool'].includes(type);
 export const vadInset = ({w,h}) => Math.min(18,w*.15,h*.25);
 export function nextIdefCode(d) {
   const base = idefBaseCode(d);
@@ -249,12 +251,15 @@ export function validateDiagram(value, legacy = false) {
     if (processId !== undefined) check(key(processId) && processId !== value.id,
       'Укажите ID другой диаграммы.', path+'.processId');
     const report = normalizeReport(node.report,path+'.report',check,key,reportKeys(value.notation,'node',type));
+    const notationData=normalizeNotationNode(value.notation,{...node,type},path,check,key);
+    if(node.objectId!==undefined)check(key(node.objectId),'Некорректный ID объекта справочника.',path+'.objectId');
+    const objectLink=node.objectId?{objectId:node.objectId}:{};
     const fill = types[value.notation].shapes[type][3];
     if (value.notation === 'org') {
       const [, defaultWidth,defaultHeight,color] = types.org.shapes[type];
       const width = oldOrg ? defaultWidth : w, height = oldOrg ? defaultHeight : h;
       if (oldOrg) { x += (w-width)/2; y += (h-height)/2; }
-      return { id,type,label,x,y,w:width,h:height,fill:color,code:'',...report };
+      return { id,type,label,x,y,w:width,h:height,fill:color,code:'',...report,...objectLink,...notationData };
     }
     if (value.notation === 'idef0' && type === 'activity') {
       if (legacy && base === undefined && (!/^\d+$/.test(code) || usedCodes.has(code))) {
@@ -267,14 +272,16 @@ export function validateDiagram(value, legacy = false) {
         /^\d+$/.test(code)), 'Код функционального блока не соответствует уровню IDEF0 или уже занят.', path+'.code');
       usedCodes.add(code);
     }
-    return { id, type, label, x, y, w, h, fill, code, ...report, ...(processId ? {processId} : {}) };
+    return { id, type, label, x, y, w, h, fill, code, ...report, ...objectLink,...notationData, ...(processId ? {processId} : {}) };
   });
   const ids = new Set(claimed);
   const byId = new Map(nodes.map(n => [n.id,n]));
   for (const [index,node] of nodes.entries()) {
+    if(node.attachedTo)check(bpmnActivities.has(byId.get(node.attachedTo)?.type),'Граничное событие должно быть привязано к задаче или подпроцессу.','nodes.'+index+'.attachedTo');
     if (node.report?.laneId) check(byId.get(node.report.laneId)?.type === 'lane',
       'Укажите существующую дорожку этой диаграммы.',`nodes.${index}.report.laneId`);
   }
+  syncBoundaryEvents({notation:value.notation,nodes});
   const edges = value.edges.map((edge,index) => {
     const path = `edges.${index}`;
     check(edge && typeof edge === 'object' && !Array.isArray(edge), 'Ожидается объект связи.', path);
@@ -297,7 +304,7 @@ export function validateDiagram(value, legacy = false) {
     check(str(label,120), 'Подпись связи должна быть строкой до 120 символов.', path+'.label');
     if (value.notation === 'epc') {
       const endpoints = [byId.get(from)?.type,byId.get(to)?.type];
-      const roleLink = endpoints.includes('role') && endpoints.includes('function');
+      const roleLink = endpoints.includes('role') && endpoints.some(t=>['function','process','interface'].includes(t));
       if (legacy && kind === 'association' && roleLink) {
         kind = Object.keys(epcRoleKinds).find(key => epcRoleKinds[key] === label.trim()) ?? kind;
       }
@@ -305,11 +312,11 @@ export function validateDiagram(value, legacy = false) {
     }
     if (value.notation === 'idef0') {
       const a = byId.get(from), b = byId.get(to);
-      check(a?.type !== 'text', 'Стрелку нельзя привязать к текстовому полю.', path+'.from');
-      check(b?.type !== 'text', 'Стрелку нельзя привязать к текстовому полю.', path+'.to');
+      check(!['text','annotation'].includes(a?.type), 'Стрелку нельзя привязать к текстовому полю.', path+'.from');
+      check(!['text','annotation'].includes(b?.type), 'Стрелку нельзя привязать к текстовому полю.', path+'.to');
       if (legacy && !label.trim()) label = (a?.type === 'boundary' ? a.label : b?.type === 'boundary' ? b.label : '').trim() || 'Поток ' + (index + 1);
       check(label.trim(), 'У каждой стрелки IDEF0 должна быть подпись.', path+'.label');
-      check(a?.type !== 'boundary' || b?.type !== 'boundary', 'Стрелка IDEF0 должна соединяться с функциональным блоком.', path+'.to');
+      check(!['boundary','externalReference'].includes(a?.type) || !['boundary','externalReference'].includes(b?.type), 'Стрелка IDEF0 должна соединяться с функциональным блоком.', path+'.to');
       label = label.trim();
     }
     const ports = {};
@@ -331,12 +338,14 @@ export function validateDiagram(value, legacy = false) {
       }
     }
     const report = normalizeReport(edge.report,path+'.report',check,key,reportKeys(value.notation,'edge'));
-    return { id, from, to, kind, label, ...ports, ...endpoints, ...report,
+    return { id, from, to, kind, label, ...ports, ...endpoints, ...report,...normalizeNotationEdge(value.notation,edge,path,check),
       ...(waypoints?.length ? {waypoints:waypoints.map(({x,y}) => ({x,y}))} : {}),
       ...(idef && labelOffset ? {labelOffset:{x:labelOffset.x,y:labelOffset.y}} : {}) };
   });
   const report = normalizeReport(value.report,'report',check,key,reportKeys(value.notation,'diagram'));
-  return { ...report, id: value.id, notation: value.notation, title: value.title, ...(diagramCode ? {code:diagramCode} : {}),
+  if(value.objectId!==undefined)check(key(value.objectId),'Некорректный ID объекта справочника.','objectId');
+  const simulation = normalizeSimulation(value.simulation,{notation:value.notation,nodes,edges});
+  return { ...report, ...simulation, ...(value.objectId?{objectId:value.objectId}:{}), id: value.id, notation: value.notation, title: value.title, ...(diagramCode ? {code:diagramCode} : {}),
     ...(folderId ? {folderId} : {}),
     ...(frameOrigin ? {frameOrigin:{x:frameOrigin.x,y:frameOrigin.y}} : {}),
     ...(rootCode !== undefined ? {rootCode} : {}),

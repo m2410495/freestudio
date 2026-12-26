@@ -62,11 +62,107 @@ function lines(label, x, y, width, max = 4, anchor = 'middle', fit = false) {
 }
 const processFront = [[0,0],[.89,0],[.89,.89],[0,.89]];
 const processBack = [[.1,.11],[.91,.11],[1,.56],[.91,1],[.205,1],[.065,.42]];
+const bpmnEvents = ['start','intermediate','end','boundaryEvent'];
+const bpmnGateways = ['exclusive','parallel','inclusive','complex','eventBased'];
+const bpmnContainers = ['pool','externalPool','lane'];
+const outsideLabelTypes = [...bpmnEvents,...bpmnGateways,'data'];
+
+// Independently drawn standard BPMN marker geometry, with black ink and proportions
+// matched visually against the installed Business Studio 6 symbol reference.
+const bpmnInk='#000';
+let localBpmnMarkers={};
+export function setLocalBpmnMarkers(markers={}){
+  localBpmnMarkers=Object.fromEntries(Object.entries(markers).filter(([key,value])=>
+    /^[a-zA-Z0-9-]+$/.test(key)&&typeof value==='string'&&value.length<=90000&&/^data:image\/svg\+xml;base64,[a-zA-Z0-9+/]+={0,2}$/.test(value)));
+}
+function localMarker(key,x,y,w,h){
+  const href=Object.hasOwn(localBpmnMarkers,key)?localBpmnMarkers[key]:null;
+  return href?'<image data-bs6-marker="'+key+'" x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" preserveAspectRatio="xMidYMid meet" href="'+href+'"/>':'';
+}
+function serviceGear() {
+  const pt=(r,a)=>[8+r*Math.cos(a),8+r*Math.sin(a)].map(v=>+v.toFixed(3)).join(' ');
+  let path='';
+  for(let i=0;i<6;i++) {
+    const a=-Math.PI/2+i*Math.PI/3;
+    path+=(i?' L':'M')+pt(5.1,a-.40)
+      +' Q'+pt(5.8,a-.31)+' '+pt(6.6,a-.21)
+      +' Q'+pt(7.0,a)+' '+pt(6.6,a+.21)
+      +' Q'+pt(5.8,a+.31)+' '+pt(5.1,a+.40);
+  }
+  return '<path d="'+path+'Z"/><circle cx="8" cy="8" r="2.35"/>';
+}
+function bpmnTaskMarker(kind,w,h) {
+  const symbols={
+    user:'<circle cx="8" cy="4.3" r="3.1"/><path d="M2.4 14V12.9C2.4 9.8 5.2 9.4 8 9.4s5.6.4 5.6 3.5V14Z"/>',
+    manual:'<path d="M8.8 4V2.4Q8.8 1.2 7.6 1.2H4.4Q2 1.2 2 3.5V12.8Q2 14 3.4 14H11.4Q12.4 14 12.4 12.8V11.1M4.6 4H13Q14.3 4 14.3 5.3T13 6.6H8.5M13 6.6V8Q13 9.3 11.7 9.3H8.5M12.4 9.3V10.1Q12.4 11.3 11.2 11.3H8.5"/>',
+    service:serviceGear(),
+    script:'<path d="M4 1.6H12.8Q10.4 4.1 11.8 7.1T11.8 14.4H2.9Q5.1 11.8 3.9 8.5T4 1.6Z M5.1 4.6H10M5.2 7H10.6M5.6 9.4H11M5.7 11.8H10.5"/>',
+    send:'<rect x="1" y="2.2" width="14" height="11.4" rx="1.5" fill="#000" stroke="none"/><path d="M2 5 8 8.1 14 5" stroke="#fff" stroke-width="1.25"/>',
+    receive:'<rect x="1" y="2.2" width="14" height="11.4" rx="1.1"/><path d="M1.5 5.1 8 8.6 14.5 5.1"/>',
+    businessRule:'<rect x=".9" y="2" width="14.2" height="12" rx="1.1"/><path d="M1.3 2.4H14.7V5.8H1.3Z" fill="#000" stroke="none"/><path d="M1.2 9.9H14.8M4.5 5.8V13.8"/>'
+  };
+  if(!symbols[kind]) return '';
+  const size=Math.max(8,Math.min(16,w*.4,h*.38));
+  const original=localMarker('task-'+kind,Math.min(6,w*.12),Math.min(5,h*.1),size,size);
+  if(original)return original;
+  return '<g data-bpmn-marker="'+kind+'" transform="translate('+Math.min(6,w*.12)+' '+Math.min(5,h*.1)+') scale('+size/16+')" stroke="'+bpmnInk+'" stroke-width="1.15" stroke-linecap="round" stroke-linejoin="round" fill="none">'+symbols[kind]+'</g>';
+}
+function bpmnEventMarker(kind,cx,cy,scale,solid=false) {
+  const size=30*scale;
+  const original=localMarker('event-'+kind+'-'+(solid?'throw':'catch'),cx-size/2,cy-size/2,size,size)
+    ||localMarker('event-'+kind,cx-size/2,cy-size/2,size,size);
+  if(original)return original;
+  const fill=solid?bpmnInk:'none';
+  const ticks=Array.from({length:12},(_,i)=>{const a=i*Math.PI/6;return '<path d="M'+(7.8*Math.sin(a)).toFixed(2)+' '+(-7.8*Math.cos(a)).toFixed(2)+'L'+(6.5*Math.sin(a)).toFixed(2)+' '+(-6.5*Math.cos(a)).toFixed(2)+'"/>';}).join('');
+  const symbols={
+    message:'<rect x="-7" y="-5" width="14" height="10" fill="'+fill+'"/><path d="M-7 -5 0 0 7 -5" stroke="'+(solid?'#fff':bpmnInk)+'"/>',
+    timer:'<circle r="8"/>'+ticks+'<path d="M0 -5.5V0L4 .8"/>',
+    conditional:'<rect x="-4.8" y="-6.7" width="9.6" height="13.4"/><path d="M-3 -4H3M-3 -1.3H3M-3 1.3H3M-3 4H3"/>',
+    signal:'<path d="M0 -7 7 6H-7Z" fill="'+fill+'"/>',
+    multiple:'<path d="M0 -8 7.6 -2.4 4.7 6.5H-4.7L-7.6 -2.4Z" fill="'+fill+'"/>',
+    parallelMultiple:'<path d="M-1.6 -7H1.6V-1.6H7V1.6H1.6V7H-1.6V1.6H-7V-1.6H-1.6Z" fill="'+fill+'"/>',
+    escalation:'<path d="M0 -8 6.8 8 0 1.5 -6.8 8Z" fill="'+fill+'"/>',
+    error:'<path d="M-7 6 -2 -6 1 -1 7 -7 2 6 -1 1Z" fill="'+fill+'"/>',
+    link:'<path d="M-7 -2.5H0V-6.7L7 0 0 6.7V2.5H-7Z" fill="'+fill+'"/>',
+    compensation:'<path d="M0 -5.5 -7.5 0 0 5.5ZM7.5 -5.5 0 0 7.5 5.5Z" fill="'+fill+'"/>',
+    terminate:'<circle r="6.8" fill="#000"/>',
+    cancel:'<path d="M-5 -5 5 5M5 -5 -5 5" stroke-width="2.6"/>'
+  };
+  return symbols[kind]?'<g data-bpmn-event="'+kind+'" transform="translate('+cx+' '+cy+') scale('+scale+')" stroke="'+bpmnInk+'" stroke-width="'+(kind==='timer'||kind==='conditional'?'.7': '1')+'" stroke-linejoin="round" fill="none">'+symbols[kind]+'</g>':'';
+}
+function bpmnDataMarker(kind,w,h){
+  if(!['input','output'].includes(kind))return '';
+  const z=Math.min(1,w/30,h/22);
+  const original=localMarker('data-'+kind,4,4,19*z,11*z);
+  if(original)return original;
+  return '<g data-bpmn-data="'+kind+'" transform="translate(4 4) scale('+z+')"><path d="M.5 2.5H12.5V.5L17.5 5 12.5 9.5V7.5H.5Z" fill="'+(kind==='output'?'#000':'#fff')+'" stroke="#000" stroke-width="1" stroke-linejoin="miter"/></g>';
+}
+function bpmnGatewayMarker(type,mx,my,z) {
+  const size=25*z;
+  const original=localMarker('gateway-'+type,mx-size/2,my-size/2,size,size);
+  if(original)return original;
+  const symbols={
+    exclusive:'<path d="M-6.5 -9H-3.1L0 -3 3.1 -9H6.5L1.8 0 6.5 9H3.1L0 3-3.1 9H-6.5L-1.8 0Z" fill="#000" stroke="none"/>',
+    parallel:'<path d="M-2.2 -9H2.2V-2.2H9V2.2H2.2V9H-2.2V2.2H-9V-2.2H-2.2Z" fill="#000" stroke="none"/>',
+    inclusive:'<circle r="9" stroke-width="2.3"/>',
+    complex:'<path d="M-10 0H10M0 -10V10M-7 -7 7 7M7 -7 -7 7" stroke-width="3.3"/>',
+    eventBased:'<circle r="10.5" stroke-width=".8"/><circle r="8.7" stroke-width=".8"/><path d="M0 -6 6 -2 4 5H-4L-6 -2Z" stroke-width=".8"/>'
+  };
+  return '<g data-bpmn-gateway="'+type+'" transform="translate('+mx+' '+my+') scale('+z+')" stroke="#000" fill="none">'+symbols[type]+'</g>';
+}
+const bpmnBottomMarkers={
+  subprocess:'<rect x="-5.5" y="-5.5" width="11" height="11" stroke-width="1"/><path d="M-3.2 0H3.2M0 -3.2V3.2" stroke-width="1.15"/>',
+  standard:'<path d="M3.3 4.5A5.2 5.2 0 1 0-3.5 3.8M-5.8 3.7H-2.4V.3" stroke-width="1.35"/>',
+  parallel:'<path d="M-4 -5V5M0 -5V5M4 -5V5" stroke-width="2"/>',
+  sequential:'<path d="M-5 -4H5M-5 0H5M-5 4H5" stroke-width="2"/>',
+  compensation:'<path d="M0 -4.7 -6.5 0 0 4.7ZM6.5 -4.7 0 0 6.5 4.7Z" stroke-width="1.45"/>',
+  adHoc:'<path d="M-5 0Q-2.5-3 0 0T5 0" stroke-width="2.8"/>'
+};
 
 export function shape(n, active = false, glyph = false, fitLabels = false) {
   const { w, h, type, fill, label, code } = n;
   const mx = w/2, my = h/2;
-  const org = ['department','position'].includes(type);
+  const org = ['department','position','orgRole','externalUnit','orgGroup'].includes(type);
   const border = active ? '#4355d4' : org || ['activity','process','role','function','database','vadFunction','vadGroup'].includes(type) ? '#000000' : '#55647b';
   const style = `fill="${fill}" stroke="${border}" stroke-width="${active ? 2 : 1.2}"`;
   const rect = (r = 0) => `<rect width="${w}" height="${h}" rx="${r}" ${style}/>`;
@@ -99,21 +195,45 @@ export function shape(n, active = false, glyph = false, fitLabels = false) {
         `<rect width="${w}" height="${h}" fill="transparent"/>`;
       if (!glyph) text = labelLines(label,6,Math.min(12,my),w-12,Math.max(1,Math.floor((h-6)/14)),'start');
       break;
-    case 'start': case 'intermediate': case 'end': case 'data':
-      body = type === 'data' ? `<path d="M0 0H${w*.65}L${w} ${h*.3}V${h}H0Z M${w*.65} 0v${h*.3}H${w}" ${style}/>` : circle();
-      if (type === 'end' || type === 'intermediate') more = `<ellipse cx="${mx}" cy="${my}" rx="${mx-3}" ry="${my-3}" fill="none" stroke="${border}" stroke-width="${type === 'end' ? 3 : 1}"/>`;
+    case 'start': case 'intermediate': case 'end': case 'boundaryEvent': case 'data': {
+      const dashed = n.interrupting === false && ['start','boundaryEvent'].includes(type) ? 'stroke-dasharray="4 3"' : '';
+      body = type === 'data' ? `<path d="M0 0H${w*.65}L${w} ${h*.3}V${h}H0Z M${w*.65} 0v${h*.3}H${w}" ${style}/>` : circle(dashed);
+      if (['end','intermediate','boundaryEvent'].includes(type)) more = `<ellipse cx="${mx}" cy="${my}" rx="${Math.max(1,mx-3)}" ry="${Math.max(1,my-3)}" fill="none" stroke="${border}" stroke-width="${type === 'end' ? 3 : 1}" ${dashed}/>`;
+      if (type==='data') more += bpmnDataMarker(n.dataKind,w,h);
+      else if (type!=='data') more += bpmnEventMarker(n.eventKind,mx,my,Math.max(.5,Math.min(w,h)/38),type==='end'||n.eventDirection==='throw');
       text = glyph ? '' : labelLines(label, mx, h + 14, 105, 2);
       break;
-    case 'exclusive': case 'parallel':
+    }
+    case 'exclusive': case 'parallel': case 'inclusive': case 'complex': case 'eventBased': {
       body = `<path d="M${mx} 0 ${w} ${my} ${mx} ${h} 0 ${my}Z" ${style}/>`;
-      more = `<path d="${type === 'exclusive' ? `M${mx-8} ${my-8}l16 16m0-16-16 16` : `M${mx-9} ${my}h18m-9-9v18`}" fill="none" stroke="#313747" stroke-width="3"/>`;
+      const z = Math.max(.45,Math.min(w,h)/44);
+      more = bpmnGatewayMarker(type,mx,my,z);
       text = glyph ? '' : labelLines(label, mx, h + 14, 105, 2);
       break;
-    case 'lane':
+    }
+    case 'pool': case 'externalPool': case 'lane':
       body = rect();
-      more = `<rect x="0" y="0" width="31" height="${h}" fill="#e8eef7" stroke="${border}"/>`;
+      more = `<rect x="0" y="0" width="31" height="${h}" fill="${type==='lane'?'#e8eef7':fill}" stroke="${border}"/>`;
       text = glyph ? '' : `<g transform="translate(15 ${my}) rotate(-90)">${labelLines(label,0,0,h-15,1)}</g>`;
       break;
+    case 'collapsedPool':
+      body = rect();
+      break;
+    case 'annotation':
+      body = `<rect width="${w}" height="${h}" fill="transparent"/><path d="M${Math.min(14,w*.2)} 0H0V${h}H${Math.min(14,w*.2)}" fill="none" stroke="${border}"/>`;
+      if (!glyph) text = labelLines(label,8,Math.min(12,my),w-14,Math.max(1,Math.floor((h-6)/14)),'start');
+      break;
+    case 'externalReference': {
+      const inset=Math.min(14,w/5);
+      body=`<path d="M${inset} 0H${w-inset}L${w} ${my} ${w-inset} ${h}H${inset}L0 ${my}Z" ${style}/>`;
+      break;
+    }
+    case 'interface': {
+      const inset=Math.min(15,w/6);
+      body=`<path d="M${inset} 0H${w-inset}L${w} ${my} ${w-inset} ${h}H${inset}L0 ${my}Z" ${style}/>`;
+      more=`<rect x="${inset+4}" y="4" width="${Math.max(4,w-2*inset-8)}" height="${Math.max(4,h-8)}" rx="3" fill="none" stroke="${border}"/>`;
+      break;
+    }
     case 'event':
       body = `<path d="M15 0H${w-15}L${w} ${my} ${w-15} ${h}H15L0 ${my}Z" ${style}/>`;
       break;
@@ -131,7 +251,7 @@ export function shape(n, active = false, glyph = false, fitLabels = false) {
     case 'document':
       body = `<path d="M0 0H${w}V${h-5}Q${w*.75} ${h-19} ${mx} ${h-5}T0 ${h-5}Z" ${style}/>`;
       break;
-    case 'database': {
+    case 'database': case 'datastore': {
       const ry = h*.15, band = h*.066;
       body = `<path d="M0 ${ry}H${w}V${h-ry}a${mx} ${ry} 0 0 1 -${w} 0Z" ${style}/><ellipse cx="${mx}" cy="${ry}" rx="${mx}" ry="${ry}" ${style}/>`;
       more = `<path d="M0 ${ry+band}a${mx} ${ry} 0 0 0 ${w} 0 M0 ${ry+band*2}a${mx} ${ry} 0 0 0 ${w} 0" fill="none" stroke="${border}"/>`;
@@ -142,13 +262,61 @@ export function shape(n, active = false, glyph = false, fitLabels = false) {
       body = rect();
       more = `<path d="M9 0V${h}M${w-9} 0V${h}" stroke="${border}"/>`;
       break;
+    case 'systemModule': case 'systemFunction':
+      body = rect();
+      more = `<g transform="translate(${w-20} 6)" stroke="${border}" fill="none" stroke-width=".8">${type==='systemModule'?'<rect width="14" height="10" rx="1"/><path d="M3 0V10"/>':'<rect width="14" height="10" rx="2"/><path d="M0 3 3 0"/>'}</g>`;
+      break;
+    case 'information': case 'material': case 'other':
+      body = rect();
+      break;
+    case 'term':
+      body = rect(Math.min(mx,my));
+      break;
+    case 'objectGroup':
+      body = `<rect x="5" y="0" width="${w-5}" height="${h-5}" ${style}/><rect x="0" y="5" width="${w-5}" height="${h-5}" ${style}/>`;
+      break;
+    case 'orgRole':
+      body=`<rect width="${w}" height="${h}" ${style} stroke-dasharray="3 2"/>`;
+      more=`<g transform="translate(${w-20} 6)" stroke="${border}" stroke-width=".8" fill="none"><rect width="14" height="8" rx="4"/><ellipse cx="11" cy="4" rx="3" ry="4"/></g>`;
+      break;
+    case 'orgGroup': {
+      const tab=Math.min(w,Math.max(28,w*.77)), top=Math.min(17,h*.3);
+      body=`<path d="M0 0H${tab}V${top}H${w}V${h}H0Z M0 ${top}H${tab}" ${style} stroke-dasharray="3 2"/>`;
+      text=glyph?'':labelLines(label,4,top/2,tab-8,1,'start');
+      break;
+    }
+    case 'department':
+      body=rect();
+      more=`<g transform="translate(${w-21} 5)" stroke="${border}" fill="none" stroke-width=".85"><path d="M8 5V8M2 12V8H14V12M8 8V12"/><rect x="6" y="1" width="4" height="4" rx="1"/><rect y="12" width="4" height="4" rx="1"/><rect x="6" y="12" width="4" height="4" rx="1"/><rect x="12" y="12" width="4" height="4" rx="1"/></g>`;
+      break;
+    case 'risk':
+      body = `<path d="M${mx} 0 ${w} ${h}H0Z" ${style}/>`;
+      more=`<path d="M${mx} ${h*.23}V${h*.51}M${mx} ${h*.59}v${h*.04}" stroke="${border}" stroke-width="2.5"/>`;
+      if (!glyph) text=labelLines(label,mx,h*.82,w*.55,1);
+      break;
+    case 'externalUnit':
+      body=`<rect width="${w}" height="${h}" ${style} stroke-dasharray="5 3"/>`;
+      break;
     case 'boundary':
       body = `<rect width="${w}" height="${h}" fill="transparent" stroke="#4677bf" stroke-dasharray="3 3"/>`;
       break;
     case 'function': case 'task': case 'subprocess':
       body = rect(9);
       if (type === 'function') more = `<path d="M0 12L12 0" fill="none" stroke="${border}"/>`;
-      if (type === 'subprocess') more = `<path d="M${mx-5} ${h-13}h10v10h-10zm2 5h6m-3-3v6" stroke="${border}" fill="none"/>`;
+      else {
+        if(type==='subprocess' && n.subprocessKind==='transaction') more += `<rect x="3" y="3" width="${w-6}" height="${h-6}" rx="7" fill="none" stroke="${border}"/>`;
+        if(type==='subprocess' && n.subprocessKind==='event') body = `<rect width="${w}" height="${h}" rx="9" ${style} stroke-dasharray="3 3"/>`;
+        more += bpmnTaskMarker(n.taskKind,w,h);
+        const markers=[];
+        if(type==='subprocess') markers.push('subprocess');
+        if(['standard','parallel','sequential'].includes(n.loopKind)) markers.push(n.loopKind);
+        if(n.compensation) markers.push('compensation');
+        if(type==='subprocess' && n.subprocessKind==='adHoc') markers.push('adHoc');
+        const step=Math.min(15,Math.max(3,(w-5)/Math.max(markers.length,1)));
+        const z=Math.min(1,step/15,h/24);
+        more += markers.map((kind,i)=>`<g data-bpmn-bottom="${kind}" transform="translate(${mx+(i-(markers.length-1)/2)*step} ${h-Math.min(8,h*.25)}) scale(${z})" stroke="#000" stroke-linejoin="round" fill="none">${localMarker('bottom-'+kind,-6,-6,12,12)||bpmnBottomMarkers[kind]}</g>`).join('');
+        if(!glyph && markers.length) text=labelLines(label,mx,my-5,w-24,Math.max(1,Math.floor((h-19)/14)));
+      }
       break;
     default:
       body = rect();
@@ -176,13 +344,18 @@ export function portPoint(n, {side,t}) {
     return axis === 0 ? [n.x+n.w*t,n.y+n.h*outline] : [n.x+n.w*outline,n.y+n.h*t];
   }
   const across = t * 2 - 1;
-  const radial = ['start','intermediate','end','xor','and','or','role'].includes(n.type) ?
-    Math.sqrt(1-across**2) : ['exclusive','parallel'].includes(n.type) ? 1-Math.abs(across) : 1;
+  const radial = [...bpmnEvents,'xor','and','or','role'].includes(n.type) ?
+    Math.sqrt(Math.max(0,1-across**2)) : bpmnGateways.includes(n.type) ? 1-Math.abs(across) : 1;
   if (side === 'left' || side === 'right') {
-    const inset = n.type === 'event' ? 15*Math.abs(across) : n.w*(1-radial)/2;
+    if(n.type==='vadFunction') return [n.x+(side==='left'?vadInset(n)*(1-Math.abs(across)):n.w-vadInset(n)*Math.abs(across)),n.y+n.h*t];
+    const inset = ['event','externalReference','interface'].includes(n.type) ? Math.min(15,n.type==='externalReference'?n.w/5:n.type==='interface'?n.w/6:n.w)*Math.abs(across) : n.type==='risk' ? n.w*(1-t)/2 : n.w*(1-radial)/2;
     return [n.x + (side === 'left' ? inset : n.w-inset), n.y + n.h*t];
   }
-  const inset = n.h*(1-radial)/2;
+  if(n.type==='vadFunction' && t*n.w>n.w-vadInset(n)) {
+    const y=n.h/2*(t*n.w-(n.w-vadInset(n)))/vadInset(n);
+    return [n.x+t*n.w,n.y+(side==='top'?y:n.h-y)];
+  }
+  const inset = n.type==='risk' && side==='top' ? n.h*Math.abs(across) : n.h*(1-radial)/2;
   return [n.x + n.w*t, n.y + (side === 'top' ? inset : n.h-inset)];
 }
 const facing = { left:[-1,0], right:[1,0], top:[0,-1], bottom:[0,1] };
@@ -230,6 +403,14 @@ function route(a, b, horizontal, side) {
   return [[ax,y1],[ax,middle],[bx,middle],[bx,y2]];
 }
 const defs = '<defs><marker id="arrow" markerWidth="7" markerHeight="7" refX="6.5" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 7 3.5 0 7Z" fill="#536176"/></marker><marker id="idef-arrow" markerWidth="8" markerHeight="7" refX="7.5" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 8 3.5 0 7Z" fill="#4677bf"/></marker><marker id="open-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M1 1 7 4 1 7Z" fill="white" stroke="#536176"/></marker></defs>';
+const extraDefs = `<defs>
+  <marker id="conditional-start" markerWidth="11" markerHeight="11" refX="0" refY="5.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 5.5 5.5 1 11 5.5 5.5 10Z" fill="white" stroke="#536176"/></marker>
+  <marker id="default-start" markerWidth="13" markerHeight="12" refX="0" refY="6" orient="auto" markerUnits="userSpaceOnUse"><path d="M3 11 9 1" fill="none" stroke="#536176" stroke-width="1.5"/></marker>
+  <marker id="message-start" markerWidth="9" markerHeight="9" refX="0" refY="4.5" orient="auto" markerUnits="userSpaceOnUse"><circle cx="4" cy="4.5" r="3" fill="white" stroke="#536176"/></marker>
+  <marker id="directional-arrow" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M1 1 8 4.5 1 8" fill="none" stroke="#536176"/></marker>
+  <marker id="aggregation-start" markerWidth="12" markerHeight="12" refX="0" refY="6" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 6 6 1 12 6 6 11Z" fill="white" stroke="#000"/></marker>
+  <marker id="composition-start" markerWidth="12" markerHeight="12" refX="0" refY="6" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 6 6 1 12 6 6 11Z" fill="#000" stroke="#000"/></marker>
+</defs>`;
 function idefFrame(d) {
   const {w,h,footer} = idefSheet;
   const base = d.frameOrigin ?? idefSheet;
@@ -297,7 +478,7 @@ export function orgGeometry(d,e,byId = new Map(d.nodes.map(n => [n.id,n]))) {
   const via = e.waypoints?.map(({x,y}) => [x,y]);
   const points = via?.length
     ? [...approach(start,from.side,via[0]),...via,...approach(end,to.side,via.at(-1)).reverse()]
-    : e.fromPort || e.toPort ? orthogonal(start,end,from.side,to.side) : route(a,b,false,e.kind);
+    : e.fromPort || e.toPort || a.type==='orgRole' || b.type==='orgRole' ? orthogonal(start,end,from.side,to.side) : route(a,b,false,e.kind);
   return {from,to,points:simplifyRoute(points)};
 }
 export function moveOrgSegment(points,index,coordinate) {
@@ -355,11 +536,11 @@ function edgePoints(d,e,byId,frame) {
   if (d.notation === 'idef0') return idefGeometry(d,e,byId,frame).points;
   if (d.notation === 'org') return orgGeometry(d,e,byId).points;
   const a=byId.get(e.from), b=byId.get(e.to);
-  const horizontal = d.notation === 'bpmn' || (d.notation === 'epc' && (e.kind === 'association' || Object.hasOwn(epcRoleKinds,e.kind)));
+  const horizontal = d.notation === 'bpmn' || d.notation==='vad' || (d.notation === 'epc' && e.kind!=='sequence');
   const aFirst = horizontal ? a.x+a.w/2 <= b.x+b.w/2 : a.y+a.h/2 <= b.y+b.h/2;
   const from = e.fromPort ?? centered(horizontal ? aFirst ? 'right' : 'left' : aFirst ? 'bottom' : 'top');
   const to = e.toPort ?? centered(horizontal ? aFirst ? 'left' : 'right' : aFirst ? 'top' : 'bottom');
-  return e.fromPort || e.toPort || a.type === 'process' || b.type === 'process' ?
+  return e.fromPort || e.toPort || a.type === 'process' || b.type === 'process' || ['vadFunction','risk','externalReference','interface',...bpmnEvents,...bpmnGateways,'orgRole'].some(t=>a.type===t||b.type===t) ?
     orthogonal(portPoint(a,from),portPoint(b,to),from.side,to.side) : route(a,b,horizontal,e.kind);
 }
 const edgeLabel = (d,e) => e.label || (d.notation === 'epc' ? epcRoleKinds[e.kind] : '') || '';
@@ -376,19 +557,24 @@ export function renderGraph(d, selected = null, linkFrom = null, transparent = f
   const edge = (e) => {
     const points = edgePoints(d,e,byId,frame);
     const path = idef ? roundedPath(points) : linePath(points);
-    const dashed = e.kind === 'association' ? '2 4' : ['functional','message'].includes(e.kind) ? '6 4' : '';
     const roleLink = d.notation === 'epc' && Object.hasOwn(epcRoleKinds,e.kind);
-    const marker = d.notation === 'org' || e.kind === 'association' || roleLink ? '' : ` marker-end="url(#${idef ? 'idef-arrow' : e.kind === 'message' ? 'open-arrow' : 'arrow'})"`;
+    const objectLink = ['epc','vad'].includes(d.notation) && !roleLink && !['sequence','precedes','aggregation','composition'].includes(e.kind);
+    const dashed = ['association','directionalAssociation'].includes(e.kind) ? '2 4' : ['functional','message','assignment','membership'].includes(e.kind) ? '6 4' : '';
+    const markerStart = {conditional:'conditional-start',default:'default-start',message:'message-start',aggregation:'aggregation-start',composition:'composition-start'}[e.kind];
+    const markerEnd = d.notation==='org'||roleLink||e.kind==='association'||['aggregation','composition'].includes(e.kind) ? '' : idef?'idef-arrow':e.kind==='message'?'open-arrow':e.kind==='directionalAssociation'?'directional-arrow':'arrow';
+    const marker=(markerStart?` marker-start="url(#${markerStart})"`:'')+(markerEnd?` marker-end="url(#${markerEnd})"`:'');
     const [x,y] = labelPosition(points,e.labelOffset);
-    const stroke = selected === e.id ? '#4355d4' : idef ? '#4677bf' : d.notation === 'org' || roleLink ? '#000000' : '#536176';
+    const stroke = selected === e.id ? '#4355d4' : idef ? '#4677bf' : d.notation === 'org' || roleLink || objectLink ? '#000000' : '#536176';
     const label = edgeLabel(d,e);
-    return `<g class="edge" data-edge="${e.id}"><path d="${path}" fill="none" stroke="transparent" stroke-width="13"/><path d="${path}" fill="none" stroke="${stroke}" stroke-width="${selected === e.id ? 2.4 : idef ? .95 : 1.25}" stroke-dasharray="${dashed}"${marker}/>${label ? `<text ${idef ? 'data-edge-label="true"' : ''} x="${x}" y="${y}" text-anchor="middle" font-family="Arial" font-size="11" fill="#000" paint-order="stroke" stroke="#fff" stroke-width="4">${escape(label)}</text>` : ''}</g>`;
+    const tunnel=(p,q)=>{const a=Math.atan2(q[1]-p[1],q[0]-p[0])*180/Math.PI;return `<g transform="translate(${p[0]} ${p[1]}) rotate(${a})" fill="none" stroke="${stroke}"><path d="M5 -5Q0 0 5 5M8 -5Q13 0 8 5"/></g>`;};
+    const tunnels=idef?(e.fromTunnel?tunnel(points[0],points[1]):'')+(e.toTunnel?tunnel(points.at(-1),points.at(-2)):''):'';
+    return `<g class="edge" data-edge="${e.id}"><path d="${path}" fill="none" stroke="transparent" stroke-width="13"/><path d="${path}" fill="none" stroke="${stroke}" stroke-width="${selected === e.id ? 2.4 : idef ? .95 : 1.25}" stroke-dasharray="${dashed}"${marker}/>${tunnels}${label ? `<text ${idef ? 'data-edge-label="true"' : ''} x="${x}" y="${y}" text-anchor="middle" font-family="Arial" font-size="11" fill="#000" paint-order="stroke" stroke="#fff" stroke-width="4">${escape(label)}</text>` : ''}</g>`;
   };
   const edges = d.edges.map(edge).join('');
-  const groups = d.nodes.filter(n => n.type === 'vadGroup').sort((a,b) => b.w*b.h-a.w*a.h);
-  const containers = [...d.nodes.filter(n => n.type === 'lane'),...groups].map(node).join('');
-  const nodes = d.nodes.filter(n => n.type !== 'lane' && n.type !== 'vadGroup').map(node).join('');
-  return defs + (frame ? sheet(d,frame,transparent) : '') + containers + (idef ? nodes+edges : edges+nodes);
+  const groups = d.nodes.filter(n => ['vadGroup','orgGroup'].includes(n.type)).sort((a,b) => b.w*b.h-a.w*a.h);
+  const containers = [...d.nodes.filter(n=>['pool','externalPool'].includes(n.type)),...d.nodes.filter(n=>n.type==='lane'),...groups].map(node).join('');
+  const nodes = d.nodes.filter(n => !bpmnContainers.includes(n.type) && !['vadGroup','orgGroup'].includes(n.type)).map(node).join('');
+  return defs + extraDefs + (frame ? sheet(d,frame,transparent) : '') + containers + (idef ? nodes+edges : edges+nodes);
 }
 function nodeBounds(d) {
   if (!d.nodes.length) return { x: 0, y: 0, w: 800, h: 540 };
@@ -425,7 +611,7 @@ export function exportBounds(d) {
       include(n.x-8,n.y-8,n.x+n.w+8,n.y+n.h+8);
     }
   }
-  for (const n of d.nodes.filter(n => ['start','intermediate','end','data','exclusive','parallel'].includes(n.type))) {
+  for (const n of d.nodes.filter(n => outsideLabelTypes.includes(n.type))) {
     const halfWidth = 68, center = n.x+n.w/2;
     include(center-halfWidth,n.y+n.h,center+halfWidth,n.y+n.h+38);
   }

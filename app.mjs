@@ -1,10 +1,18 @@
 import { types, edgeKinds, epcRoleKinds, makeNode, example, uid, validateDiagram, diagramDocument, diagramStatistics, idefPage, idefKind, idefSide, portSides, portStops, oppositeSide, idefSheet, nextIdefCode, decomposeDiagram, collectBranches, maxWaypoints, waypointLimit, processCode, processCaption, isProcessNode, vadInset } from './model.mjs';
-import { icon, shape, escape as esc, renderGraph, bounds, exportBounds, toSVG, portPoint, orthogonal, linePath, roundedPath, idefGeometry, framePoint, orgGeometry, moveOrgSegment } from './graphics.mjs';
+import { icon, shape, setLocalBpmnMarkers, escape as esc, renderGraph, bounds, exportBounds, toSVG, portPoint, orthogonal, linePath, roundedPath, idefGeometry, framePoint, orgGeometry, moveOrgSegment } from './graphics.mjs';
 import { inspectSource, describeDiagnostic, sourceDiagnostic } from './json-editor.mjs';
 
 import { reportFields, reportKeys, responsibilityLabels, documentOperations } from './report-fields.mjs';
 import { availableReports, buildReport, reportTargets, reportTitle, reportTypes } from './reports.mjs';
 import { makeOfficeReport } from './office-reports.mjs';
+import { supportedSimulation, operationTypes, gatewayTypes } from './simulation.mjs';
+import { openSimulation } from './simulation-ui.mjs';
+import {hydrateDiagram,compatibleObjectTypes} from './catalog.mjs';
+import {openCatalog} from './catalog-ui.mjs';
+import {openValidation,applyValidationHighlights} from './validation-ui.mjs';
+import {validateModel} from './validation.mjs';
+import {openVersionHistory} from './versions-ui.mjs';
+import { taskKinds,subprocessKinds,loopKinds,eventKinds,eventDirections,dataKinds,epcOrgKinds,bpmnActivities,bpmnEvents,bpmnGateways,bpmnContainers,bpmnSequences,functionalShapes,epcFlowShapes,epcObjectKinds,isContainer,isSquareShape,attachBoundaryEvent,syncBoundaryEvents } from './notation-options.mjs';
 
 const $ = id => document.getElementById(id);
 const canvas = $('canvas'), scene = $('scene'), dialog = $('modal');
@@ -19,7 +27,8 @@ $('new-folder').innerHTML = icon('folder');
 $('inspector-icon').innerHTML = icon('sliders');
 
 let documents = new Map(), activeId, selected, linkFrom, placing, drag;
-let folders = [], refreshVersion = 0;
+let folders = [], refreshVersion = 0,catalogObjects=[];
+let validationMarks={diagramId:null,issues:[]};
 const librarySelection = new Set();
 let multiSelect = false, rangeStart, diagramClipboard, pasteFolder = '', libraryBusy = false;
 const collapsed = new Set(JSON.parse(localStorage.getItem('freestudio-collapsed') ?? '[]'));
@@ -34,8 +43,9 @@ const childrenOf = id => [...documents.values()].map(item => item.diagram).filte
 const childOf = (id,nodeId) => childrenOf(id).find(d => d.parent.nodeId === nodeId);
 const workspaceDiagrams = () => [...documents.values()].map(item => item.diagram);
 const processTarget = node => documents.get(node?.processId)?.diagram;
-const processDetails = target => ({processId:target.id,label:target.title,code:processCode(target)});
+const processDetails = target => {const t=hydrateDiagram(target,catalogObjects);return {processId:t.id,label:t.title,code:processCode(t)};};
 function withProcessDetails(diagram) {
+  diagram=hydrateDiagram(diagram,catalogObjects);
   if (!diagram.nodes.some(node => node.processId)) return diagram;
   return {...diagram,nodes:diagram.nodes.map(node => {
     const target = processTarget(node);
@@ -59,6 +69,35 @@ async function request(path, options) {
   const payload = await response.json();
   if (!response.ok) throw new Error(payload.error || 'Ошибка сохранения');
   return payload;
+}
+let originalBpmnMarkers={},useOriginalBpmn=false;
+const originalMarkerButton=$('bpmn-marker-mode');
+function updateBpmnMarkerButton(){
+  const available=Object.keys(originalBpmnMarkers).length>0;
+  originalMarkerButton.disabled=!available;
+  originalMarkerButton.setAttribute('aria-pressed',String(useOriginalBpmn));
+  originalMarkerButton.classList.toggle('active',useOriginalBpmn);
+  originalMarkerButton.textContent=useOriginalBpmn?'BPMN: BS6':'BPMN: FreeStudio';
+  originalMarkerButton.title=available?(useOriginalBpmn?'Оригинальные значки BS6 (локальные). Нажмите для встроенных.':'Встроенные значки. Нажмите для оригинальных локальных BS6.'):
+    'Business Studio 6 не обнаружена на этом компьютере; используются встроенные маркеры.';
+}
+function applyBpmnMarkerMode(enabled){
+  useOriginalBpmn=enabled&&Object.keys(originalBpmnMarkers).length>0;
+  setLocalBpmnMarkers(useOriginalBpmn?originalBpmnMarkers:{});
+  updateBpmnMarkerButton();
+  if(active()&&mode==='visual'){renderPalette();renderScene();}
+}
+originalMarkerButton.onclick=()=>{
+  applyBpmnMarkerMode(!useOriginalBpmn);
+  localStorage.setItem('freestudio-bpmn-markers',useOriginalBpmn?'local':'built-in');
+  toast(useOriginalBpmn?'Оригинальные значки BS6: локальный режим':'Встроенные значки FreeStudio');
+};
+async function loadBpmnMarkerMode(){
+  try{
+    const response=await request('/api/local-bpmn-markers');
+    originalBpmnMarkers=response.available?response.markers:{};
+  }catch{originalBpmnMarkers={};}
+  applyBpmnMarkerMode(localStorage.getItem('freestudio-bpmn-markers')!=='built-in');
 }
 function toast(message) {
   $('toast').textContent = message;
@@ -109,10 +148,12 @@ window.addEventListener('beforeunload', e => {
 async function refresh() {
   const version = refreshVersion;
   const known = new Map([...documents].map(([id,item]) => [id,item.revision]));
-  const [list,nextFolders] = await Promise.all([request('/api/diagrams'),request('/api/folders')]);
+  const [list,nextFolders,nextCatalog] = await Promise.all([request('/api/diagrams'),request('/api/folders'),request('/api/catalog')]);
   if (version !== refreshVersion) return;
   const present = new Set(list.map(item => item.diagram.id));
   let changed = false, currentChanged = false;
+  const catalogWasChanged=JSON.stringify(catalogObjects)!==JSON.stringify(nextCatalog);
+  if(catalogWasChanged){catalogObjects=nextCatalog;changed=true;}
   for (const [id,revision] of known) {
     if (!present.has(id) && documents.get(id)?.revision === revision &&
         !pending.has(id) && !writing.has(id) && !(id === activeId && (drag || sourceDirty()))) {
@@ -135,8 +176,9 @@ async function refresh() {
   else if (currentChanged) { undo = []; redo = []; render(); }
   else if (changed) {
     renderList();
-    if (mode === 'visual' && active().nodes.some(node => node.processId)) {
-      if (active().nodes.some(node => node.id === selected && node.processId)) renderInspector();
+    if (mode === 'visual' && (catalogWasChanged||active().nodes.some(node => node.processId))) {
+      if (catalogWasChanged||active().nodes.some(node => node.id === selected && node.processId)) renderInspector();
+      if(catalogWasChanged){$('diagram-title').textContent=hydrateDiagram(active(),catalogObjects).title;$('crumb').textContent=hydrateDiagram(active(),catalogObjects).title;}
       renderScene();
     }
   }
@@ -145,6 +187,7 @@ function choose(id) {
   if (id === activeId) return;
   if (sourceDirty()) { toast('Примените изменения JSON или сбросьте их.'); return; }
   activeId = id;
+  $('palette-filter').value = '';
   selected = linkFrom = placing = hover = pointer = null;
   guides = [];
   previousTap = null;
@@ -154,6 +197,8 @@ function choose(id) {
 }
 function commit(previous) {
   const d = active();
+  syncBoundaryEvents(d);
+  if(validationMarks.diagramId===d.id&&validationMarks.issues.length)validationMarks={diagramId:d.id,issues:validateModel(withProcessDetails(d),{diagrams:workspaceDiagrams().map(withProcessDetails)})};
   if (JSON.stringify(previous) === JSON.stringify(d)) return;
   undo.push(previous);
   if (undo.length > 80) undo.shift();
@@ -217,6 +262,7 @@ function renderList() {
   renderLibraryTools();
   const folderIds = new Set(folders.map(f => f.id));
   const tree = (d,depth,path = new Set()) => {
+    d=hydrateDiagram(d,catalogObjects);
     if (path.has(d.id)) return '';
     const branch = new Set([...path,d.id]);
     const t = types[d.notation];
@@ -285,6 +331,8 @@ function render() {
     renderToolbar();
     $('export').disabled = true;
     $('reports').hidden = true;
+    $('simulation').hidden = true;
+    $('validate-model').hidden=true;$('versions').hidden=true;
     $('diagram-stats').hidden = true;
     lastStatistics = '';
     $('source-panel').hidden = true;
@@ -293,16 +341,15 @@ function render() {
     return;
   }
   const t = types[d.notation];
-  $('crumb').textContent = d.title;
+  $('crumb').textContent = hydrateDiagram(d,catalogObjects).title;
   $('notation').innerHTML = icon(t.icon) + t.label + (d.notation === 'idef0' ? ' · ' + idefPage(d) : '');
   $('notation').style.setProperty('--tile',t.color);
   if (d.parent && documents.has(d.parent.diagramId)) {
     $('notation').insertAdjacentHTML('beforeend',`<button type="button" class="parent-link" data-diagram="${d.parent.diagramId}">↑ К родительской диаграмме</button>`);
   }
-  $('diagram-title').textContent = d.title;
+  $('diagram-title').textContent = hydrateDiagram(d,catalogObjects).title;
   $('palette-tag').textContent = d.notation === 'org' ? 'Оргструктура' : t.label;
-  $('palette').innerHTML = Object.entries(t.shapes).map(([type,[label,w,h,fill]]) =>
-    `<button type="button" class="shape-button" draggable="true" data-shape="${type}"><svg viewBox="-4 -4 ${w+8} ${h+8}" aria-hidden="true">${shape({type,w,h,fill},false,true)}</svg>${label}</button>`).join('');
+  renderPalette();
   $('visual-tab').classList.toggle('active',mode === 'visual');
   $('code-tab').classList.toggle('active',mode === 'code');
   canvas.hidden = mode === 'code';
@@ -310,6 +357,8 @@ function render() {
   if (mode === 'code') resetSource();
   $('export').disabled = false;
   $('reports').hidden = !availableReports(d).length;
+  $('simulation').hidden = !supportedSimulation(d);
+  $('validate-model').hidden=false;$('versions').hidden=false;
   renderToolbar(); renderInspector(); renderScene();
 }
 const ctl = (action, glyph, title, label='', active=false, disabled=false) =>
@@ -337,12 +386,14 @@ function renderToolbar() {
 }
 function renderScene() {
   if (!active()) return;
+  syncBoundaryEvents(active());
   canvas.dataset.notation = active().notation;
   const gridStep = 18 * view.s;
   canvas.classList.toggle('no-grid', !grid || gridStep < 5);
   canvas.style.backgroundSize = `${gridStep}px ${gridStep}px`;
   canvas.style.backgroundPosition = `${view.x-gridStep/2}px ${view.y-gridStep/2}px`;
   scene.innerHTML = `<g transform="translate(${view.x} ${view.y}) scale(${view.s})">${renderGraph(withProcessDetails(active()),selected,linkFrom?.node?.id)}${canvasOverlay()}</g>`;
+  applyValidationHighlights(scene,validationMarks.diagramId===activeId?validationMarks.issues:[]);
   if (!active().nodes.length && !active().edges.length) {
     scene.insertAdjacentHTML('beforeend','<text x="50%" y="47%" text-anchor="middle" fill="#657189" font-size="14">Добавьте фигуру из палитры</text>');
   }
@@ -421,6 +472,40 @@ function zoom(s, x = canvas.clientWidth/2, y = canvas.clientHeight/2) {
 }
 const field = (name,label,value,kind='text',extra='') =>
   `<label class="field"><span>${label}</span><input data-field="${name}" type="${kind}" value="${esc(value)}" ${extra}></label>`;
+const selectField=(name,label,values,current)=>`<label class="field"><span>${label}</span><select data-field="${name}">${Object.entries(values).map(([v,l])=>`<option value="${esc(v)}" ${v===current?'selected':''}>${esc(l)}</option>`).join('')}</select></label>`;
+const flagField=(name,label,value)=>`<label class="switch">${label}<input type="checkbox" data-field="${name}" ${value?'checked':''}></label>`;
+function notationInspector(d,n){
+  let html='';
+  if(d.notation==='bpmn'){
+    if(n.type==='task')html+=selectField('taskKind','Тип задачи',taskKinds,n.taskKind??'abstract');
+    if(n.type==='subprocess')html+=selectField('subprocessKind','Тип подпроцесса',subprocessKinds,n.subprocessKind??'standard');
+    if(bpmnActivities.has(n.type))html+=selectField('loopKind','Цикл',loopKinds,n.loopKind??'none')+flagField('compensation','Компенсация',n.compensation);
+    if(bpmnEvents.has(n.type))html+=selectField('eventKind','Триггер события',eventKinds,n.eventKind??'none');
+    if(n.type==='intermediate')html+=selectField('eventDirection','Поведение события',eventDirections,n.eventDirection??'catch');
+    if(['start','boundaryEvent'].includes(n.type))html+=flagField('interrupting','Прерывающее событие',n.interrupting!==false);
+    if(n.type==='boundaryEvent'){
+      const options={'':'Не привязано',...Object.fromEntries(d.nodes.filter(n=>bpmnActivities.has(n.type)).map(n=>[n.id,n.label||n.id]))};
+      html+=selectField('attachedTo','Привязка к операции',options,n.attachedTo??'');
+      if(!n.attachedTo)html+='<p class="inspector-hint">Разместите на границе задачи или выберите операцию.</p>';
+    }
+    if(n.type==='data')html+=selectField('dataKind','Тип объекта данных',dataKinds,n.dataKind??'none');
+  }
+  if(d.notation==='epc'&&n.type==='role')html+=selectField('epcOrgKind','Вид оргединицы',epcOrgKinds,n.epcOrgKind??'position');
+  return html?'<div class="property-group">Параметры нотации</div>'+html:'';
+}
+function renderPalette(){
+  const d=active(),q=$('palette-filter').value.trim().toLocaleLowerCase('ru');
+  if(!d)return;
+  const items=Object.entries(types[d.notation].shapes).filter(([id,[label]])=>id.toLowerCase().includes(q)||label.toLocaleLowerCase('ru').includes(q));
+  $('palette').innerHTML=items.map(([type,[label,w,h,fill]])=>`<button type="button" class="shape-button" draggable="true" data-shape="${type}" title="${esc(label)}"><svg viewBox="-4 -4 ${w+8} ${h+8}" aria-hidden="true">${shape({type,w,h,fill},false,true)}</svg>${esc(label)}</button>`).join('')||'<p class="hint">Элементы не найдены.</p>';
+}
+function closestBoundaryHost(d,node){
+  const cx=node.x+node.w/2,cy=node.y+node.h/2,tolerance=Math.max(20,node.w/2+8);
+  const hits=d.nodes.filter(n=>bpmnActivities.has(n.type)&&cx>=n.x-tolerance&&cx<=n.x+n.w+tolerance&&cy>=n.y-tolerance&&cy<=n.y+n.h+tolerance)
+    .map(n=>[n,Math.min(Math.abs(cx-n.x),Math.abs(cx-n.x-n.w),Math.abs(cy-n.y),Math.abs(cy-n.y-n.h))]).filter(([,distance])=>distance<=tolerance).sort((a,b)=>a[1]-b[1]);
+  return hits[0]?.[0]?.id;
+}
+
 function renderInspector() {
   const d = active();
   if (!d) return;
@@ -430,13 +515,14 @@ function renderInspector() {
   const title = n ? types[d.notation].shapes[n.type][0] : e ? 'Связь' : 'Диаграмма';
   let content = `<div class="inspector-card"><span class="tile">${icon(n ? 'box' : e ? 'link' : types[d.notation].icon)}</span>${title}</div>`;
   if (n) {
-    const target = processTarget(n);
-    content += `<label class="field"><span>${n.type === 'text' ? 'Текст' : 'Название'}</span><textarea data-field="label" maxlength="240" ${target ? 'readonly' : ''}>${esc(target?.title ?? n.label)}</textarea></label>` +
+    const target = processTarget(n),linked=catalogObjects.find(o=>o.id===n.objectId),displayed=withProcessDetails(d).nodes.find(x=>x.id===n.id);
+    content += `<label class="field"><span>${n.type === 'text' ? 'Текст' : 'Название'}</span><textarea data-field="label" maxlength="240" ${target||linked ? 'readonly' : ''}>${esc(displayed?.label ?? n.label)}</textarea></label>` +
       (org ? `<label class="field"><span>Тип</span><select data-field="type">${Object.entries(types.org.shapes).map(([id,[label]]) => `<option value="${id}" ${id === n.type ? 'selected' : ''}>${label}</option>`).join('')}</select></label>` :
-        ['boundary','text'].includes(n.type) ? '' : field('code','Код',target ? processCode(target) : n.code,'text',idef || target ? 'readonly' : 'maxlength="36"')) +
+        ['boundary','text'].includes(n.type) ? '' : field('code','Код',displayed?.code ?? n.code,'text',idef || target || linked ? 'readonly' : 'maxlength="36"')) +
       '<div class="property-group">Положение и размер</div><div class="fields-grid">' +
       field('x','X',n.x,'number','min="-100000" max="100000" step="any"') + field('y','Y',n.y,'number','min="-100000" max="100000" step="any"') +
       field('w','Ширина',n.w,'number','min="20" max="4000" step="any"') + field('h','Высота',n.h,'number','min="20" max="4000" step="any"') + '</div>';
+    content += notationInspector(d,n);
     if (idef && n.type === 'activity') content += `<button type="button" class="button subtle" data-action="decompose">${icon('flow')}${childOf(d.id,n.id) ? 'Открыть декомпозицию' : 'Декомпозировать'}</button>`;
     if (isProcessNode(n.type)) {
       if (target) content += `<button type="button" class="button subtle" data-action="open-process">${icon('flow')}Открыть процесс</button>`;
@@ -444,13 +530,14 @@ function renderInspector() {
       content += `<button type="button" class="button subtle" data-action="select-process">${target ? 'Сменить процесс' : 'Связать с процессом'}</button>`;
     }
   } else if (e) {
-    const output = idef && (e.to === null || d.nodes.some(n => n.id === e.to && n.type === 'boundary'));
+    const output = idef && (e.to === null || d.nodes.some(n => n.id === e.to && ['boundary','externalReference'].includes(n.type)));
     const epc = d.notation === 'epc', roleLink = epc && isRoleLink(d,e.from,e.to);
     const kinds = Object.entries(edgeKinds[d.notation]).filter(([id]) =>
       (!idef || (id === 'output') === output || id === e.kind) && (!epc || roleLink || !Object.hasOwn(epcRoleKinds,id)));
     content += field('label','Подпись',e.label,'text','maxlength="120"' + (idef ? ' required' : '')) +
       `<label class="field"><span>Тип связи</span><select data-field="kind">${kinds.map(([id,label]) => `<option value="${id}" ${id === e.kind ? 'selected' : ''}>${label}</option>`).join('')}</select></label>`;
     if (idef) {
+      content += flagField('fromTunnel','Тоннель у начала',e.fromTunnel)+flagField('toTunnel','Тоннель у конца',e.toTunnel);
       content += '<p class="inspector-hint">Перетащите подпись, чтобы поменять её положение. Концы стрелки можно перемещать отдельно.</p>';
       if (e.labelOffset) content += '<button type="button" class="button subtle" data-action="reset-label">Вернуть подпись</button>';
     }
@@ -459,8 +546,9 @@ function renderInspector() {
       if (e.waypoints?.length) content += '<button type="button" class="button subtle" data-action="reset-route">Автоматический маршрут</button>';
     }
   } else {
-    content += field('title','Название',d.title,'text','maxlength="160"') + field('notation','Нотация',types[d.notation].label,'text','readonly') +
-      field('code','Код процесса',processCode(d),'text',idef ? 'readonly' : 'maxlength="36"') +
+    const displayed=hydrateDiagram(d,catalogObjects),linked=catalogObjects.some(o=>o.id===d.objectId);
+    content += field('title','Название',displayed.title,'text',linked?'readonly':'maxlength="160"') + field('notation','Нотация',types[d.notation].label,'text','readonly') +
+      field('code','Код процесса',processCode(displayed),'text',idef||linked ? 'readonly' : 'maxlength="36"') +
       '<div class="property-group">Отображение</div>' +
       `<label class="switch">Показывать сетку<input type="checkbox" data-display="grid" ${grid ? 'checked' : ''}></label>` +
       `<label class="switch">Привязка к сетке<input type="checkbox" data-display="snap" ${snap ? 'checked' : ''}></label>` +
@@ -472,9 +560,11 @@ function renderInspector() {
     }
     content += `<button type="button" class="button danger" data-action="delete-diagram">${icon('trash')}Удалить диаграмму</button>`;
   }
+  if(!e&&compatibleObjectTypes(d.notation,n).length){const o=catalogObjects.find(o=>o.id===(n??d).objectId);content+=`<button type="button" class="button subtle" data-action="catalog-link">${o?'Объект справочника: '+esc(o.name):'Связать со справочником'}</button>`;if((n??d).objectId&&!o)content+='<p class="inspector-hint">Связанный объект пока отсутствует.</p>';}
   const scope = n ? 'node' : e ? 'edge' : 'diagram';
   if (reportKeys(d.notation,scope,n?.type).length) content +=
     '<button type="button" class="button subtle" data-action="report-properties">Данные для отчётов</button>';
+  if (supportedSimulation(d) && (!n || operationTypes.has(n.type) || gatewayTypes.has(n.type))) content += '<button type="button" class="button subtle" data-action="simulation-properties">Параметры имитации</button>';
   if (n || e) content += `<button type="button" class="button danger" data-action="remove">${icon('trash')}Удалить</button>`;
   $('inspector').innerHTML = content;
 }
@@ -493,7 +583,7 @@ function remove() {
       }
     }
     d.nodes = d.nodes.filter(n => n.id !== id);
-    for (const n of d.nodes) if (n.report?.laneId === id) delete n.report.laneId;
+    for (const n of d.nodes) {if (n.report?.laneId === id) delete n.report.laneId; if(n.attachedTo===id){delete n.attachedTo;delete n.attachmentSide;delete n.attachmentT;}}
     d.edges = d.edges.filter(e => ![e.id,e.from,e.to].includes(id));
     if (d.notation === 'idef0') d.nodes = d.nodes.filter(n => n.type !== 'boundary' || !detached.has(n.id) ||
       d.edges.some(e => e.to === n.id || e.from === n.id));
@@ -514,6 +604,8 @@ function action(a) {
     if (node) openProcess(node,a === 'select-process');
   }
   if (a === 'report-properties') editReportProperties();
+  if (a === 'catalog-link') void catalogDialog(true);
+  if (a === 'simulation-properties') simulationProperties(selected);
   if (a === 'delete-diagram') deleteDiagram();
   if (a === 'reset-label') {
     const edge = active().edges.find(e => e.id === selected);
@@ -527,6 +619,7 @@ function action(a) {
 }
 document.addEventListener('click', e => {
   const b = e.target.closest('button');
+  if(b?.closest('#catalog-panel,.validation-panel,.versions-panel'))return;
   if (b?.dataset.action) action(b.dataset.action);
   if (b?.dataset.library) { void libraryAction(b.dataset.library); return; }
   if (b?.dataset.diagram) {
@@ -573,7 +666,9 @@ $('inspector').addEventListener('change', e => {
     }
     const group = target.type && ['x','y'].includes(key) ? movingGroup(d,target) : null;
     const before = target[key];
-    target[key] = input.type === 'number' ? Number(input.value) : input.required ? input.value.trim() : input.value;
+    if(key==='attachedTo'){attachBoundaryEvent(d,target,input.value);return;}
+    target[key] = input.type === 'checkbox' ? input.checked : input.type === 'number' ? Number(input.value) : input.required ? input.value.trim() : input.value;
+    if(target.type==='boundaryEvent'&&['x','y'].includes(key)&&target.attachedTo)attachBoundaryEvent(d,target,target.attachedTo);
     if ((key === 'folderId' || (target === d && key === 'code')) && !target[key]) delete target[key];
     if (group) translateGroup(group,key === 'x' ? target.x-before : 0,key === 'y' ? target.y-before : 0);
     if (key === 'type' && d.notation === 'org') target.fill = types.org.shapes[target.type][3];
@@ -582,6 +677,7 @@ $('inspector').addEventListener('change', e => {
         target.toPort = { side:idefSide[target.kind], t:.5 };
       }
     }
+    if (key === 'kind' && d.notation === 'epc' && Object.hasOwn(epcObjectKinds,target.kind)) {if(!target.label.trim()||edgeKinds.epc[before]===target.label)target.label=epcObjectKinds[target.kind];}
     if (key === 'kind' && d.notation === 'epc' && Object.hasOwn(epcRoleKinds,target.kind)) {
       if (!target.label.trim() || epcRoleKinds[before] === target.label) target.label = epcRoleKinds[target.kind];
     }
@@ -597,9 +693,9 @@ const world = p => ({ x:(p.x-view.x)/view.s, y:(p.y-view.y)/view.s });
 const clamp = (n,min,max) => Math.min(max,Math.max(min,n));
 function alignNode(n, position, free) {
   const result = {}, found = [];
-  const container = ['lane','vadGroup'].includes(n.type);
+  const container = isContainer(n.type);
   const peers = active().nodes.filter(other => other.id !== n.id &&
-    container === ['lane','vadGroup'].includes(other.type));
+    container === isContainer(other.type));
   for (const [axis,size,opposite,span] of [['x','w','y','h'],['y','h','x','w']]) {
     let best;
     if (magnets && !free) for (const other of peers) {
@@ -629,9 +725,9 @@ function alignNode(n, position, free) {
 function linkCandidate(p, role = null, exclude = null) {
   const d = active(), idef = d.notation === 'idef0';
   const gap = 13/view.s;
-  for (const n of [...d.nodes].reverse()) {
-    if (n.id === exclude || n.type === 'lane' || n.type === 'text' ||
-        (n.type === 'boundary' && d.edges.some(e => e.to === n.id || e.from === n.id))) continue;
+  for (const n of [...d.nodes].reverse().sort((a,b)=>Number(isContainer(a.type))-Number(isContainer(b.type)))) {
+    if (n.id === exclude || ['lane','pool','text'].includes(n.type) || (idef&&n.type==='annotation') ||
+        (['boundary','externalReference'].includes(n.type) && d.edges.some(e => e.to === n.id || e.from === n.id))) continue;
     if (p.x < n.x-gap || p.x > n.x+n.w+gap || p.y < n.y-gap || p.y > n.y+n.h+gap) continue;
     const ports = portSides.flatMap(side => portStops(n,side).map(t => {
       const port = {side,t};
@@ -641,7 +737,7 @@ function linkCandidate(p, role = null, exclude = null) {
     })).sort((a,b) => a.distance-b.distance);
     const compatible = ports.filter(port => !role || port.role === role);
     const closest = compatible[0];
-    if (!closest) continue;
+    if (!closest || isContainer(n.type)&&closest.distance>13) continue;
     return {node:n,...closest,ports:compatible,ready:closest.distance <= 13};
   }
   if (idef) {
@@ -688,7 +784,7 @@ function retarget(ended,target) {
 }
 function isRoleLink(d,from,to) {
   const a = d.nodes.find(n => n.id === from)?.type, b = d.nodes.find(n => n.id === to)?.type;
-  return (a === 'role' && b === 'function') || (a === 'function' && b === 'role');
+  return (a === 'role' && ['function','process','interface'].includes(b)) || (b === 'role' && ['function','process','interface'].includes(a));
 }
 function targetAt(p, anchor, role, exclude) {
   const target = linkCandidate(p,role,exclude);
@@ -698,13 +794,13 @@ function targetAt(p, anchor, role, exclude) {
   return active().notation === 'idef0' && !inside ? freeCandidate(p,anchor) : null;
 }
 function containerContents(d,node) {
-  if (node.type !== 'lane' && node.type !== 'vadGroup') return [];
+  if (!isContainer(node.type)) return [];
   return d.nodes.filter(n => n.id !== node.id && n.x >= node.x && n.y >= node.y &&
     n.x+n.w <= node.x+node.w && n.y+n.h <= node.y+node.h)
     .map(n => ({node:n,x:n.x,y:n.y}));
 }
 function movingGroup(d,node) {
-  if (d.notation !== 'org' || !moveOrgChildren) return {nodes:containerContents(d,node),routes:[]};
+  if (d.notation !== 'org' || !moveOrgChildren || node.type==='orgGroup') return {nodes:containerContents(d,node),routes:[]};
   const ids = new Set([node.id]), children = new Map();
   for (const edge of d.edges) {
     if (edge.kind !== 'hierarchy') continue;
@@ -731,7 +827,7 @@ function translateContents(items,dx,dy) {
   }
 }
 function squareShape(n) {
-  return ['start','intermediate','end','exclusive','parallel','xor','and','or'].includes(n.type);
+  return isSquareShape(n.type);
 }
 function resizeShape(node,{x,y,w,h}) {
   Object.assign(node,{x,y,w,h});
@@ -798,8 +894,19 @@ function finishLink(origin,target) {
   let [from,to] = origin.role === 'to' ? [target,origin] : [origin,target];
   const epcRole = d.notation === 'epc' && isRoleLink(d,from.node?.id,to.node?.id);
   if (epcRole && to.node.type === 'role') [from,to] = [to,from];
-  if (idef && from.node?.type === 'boundary' && to.node?.type === 'boundary') return;
-  const edge = {id,kind:Object.keys(edgeKinds[d.notation])[0],label:''};
+  if (idef && ['boundary','externalReference'].includes(from.node?.type) && ['boundary','externalReference'].includes(to.node?.type)) return;
+  const a=from.node?.type,b=to.node?.type;
+  let kind=Object.keys(edgeKinds[d.notation])[0];
+  if(d.notation==='bpmn'){
+    if([a,b].includes('risk'))kind='riskInfluence';
+    else if([a,b].some(t=>['collapsedPool','externalPool'].includes(t)))kind='message';
+    else if([a,b].some(t=>functionalShapes.has(t)||t==='annotation'))kind='association';
+  }
+  if(d.notation==='epc'&&!epcRole&&(!epcFlowShapes.has(a)||!epcFlowShapes.has(b)))kind=[a,b].includes('risk')?'riskInfluence':'association';
+  if(d.notation==='vad'&&![a,b].every(t=>['vadFunction','vadGroup'].includes(t)))kind='association';
+  if(d.notation==='org'&&b==='orgRole')kind='assignment';
+  if(d.notation==='org'&&b==='orgGroup')kind='membership';
+  const edge = {id,kind,label:''};
   applyEnd(edge,'from',from); applyEnd(edge,'to',to);
   if (idef) {
     delete edge.kind;
@@ -864,9 +971,9 @@ function add(type, p) {
   Object.assign(n,alignNode(n,{x:position.x-n.w/2,y:position.y-n.h/2}));
   guides = [];
   setTool('select');
-  if (isProcessNode(type) && type !== 'subprocess') { selectProcess(n,true); return; }
+  if (isProcessNode(type) && !['subprocess','externalPool','collapsedPool'].includes(type)) { selectProcess(n,true); return; }
   selected = n.id;
-  mutate(d => d.nodes.push(n));
+  mutate(d => {d.nodes.push(n);if(type==='boundaryEvent'){const host=closestBoundaryHost(d,n);if(host)attachBoundaryEvent(d,n,host);}});
 }
 $('palette').addEventListener('dragstart', e => {
   if (active() && mode === 'visual' && e.target.dataset.shape) {
@@ -985,6 +1092,7 @@ canvas.addEventListener('pointermove', e => {
   } else if (drag.node) {
     Object.assign(drag.node,alignNode(drag.node,{ x:drag.x+dx/view.s, y:drag.y+dy/view.s },e.altKey));
     translateGroup(drag.group,drag.node.x-drag.x,drag.node.y-drag.y);
+    if(drag.node.type==='boundaryEvent'&&drag.node.attachedTo)attachBoundaryEvent(active(),drag.node,drag.node.attachedTo);
   } else if (drag.sheet) {
     const x = clamp(drag.origin.x+dx/view.s,-100000,100000), y = clamp(drag.origin.y+dy/view.s,-100000,100000);
     active().frameOrigin = {x,y};
@@ -1008,6 +1116,7 @@ canvas.addEventListener('pointerup', e => {
     if (target) retarget(ended,target);
     renderScene();
   } else if ((ended?.node || ended?.sheet || ended?.label || ended?.connection) && ended.moved) {
+    if(ended.node?.type==='boundaryEvent'&&!ended.node.attachedTo){const host=closestBoundaryHost(active(),ended.node);if(host)attachBoundaryEvent(active(),ended.node,host);}
     if (active().notation === 'org' && ended.connection?.waypoints && ended.connection.waypoints !== ended.originalWaypoints) {
       ended.connection.fromPort ??= ended.geometry.from;
       ended.connection.toPort ??= ended.geometry.to;
@@ -1509,8 +1618,8 @@ function editReportProperties() {
   const scope = n ? 'node' : e ? 'edge' : 'diagram', item = n ?? e ?? d;
   const keys = reportKeys(d.notation,scope,n?.type), report = item.report ?? {};
   const referenceTypes = {
-    subject:['department','position','role','lane','system'],
-    manager:['position'], document:['data','document','database','boundary'],
+    subject:['department','position','orgRole','externalUnit','orgGroup','role','lane','pool','externalPool','collapsedPool','system','systemModule','systemFunction'],
+    manager:['position'], document:['data','document','database','datastore','externalReference','boundary'],
   };
   const select = (name,label,options,value,empty = true) => `<label class="field"><span>${label}</span>
     <select name="${name}">${empty ? '<option value="">Не задано</option>' : ''}${options.map(([id,text]) =>
@@ -1522,7 +1631,7 @@ function editReportProperties() {
   };
   function refSelect(name,kind,value,label = reportFields[kind]) {
     const id = refValue(value);
-    const entries = workspaceDiagrams().flatMap(diagram => diagram.nodes.filter(other =>
+    const entries = workspaceDiagrams().map(withProcessDetails).flatMap(diagram => diagram.nodes.filter(other =>
       referenceTypes[kind].includes(other.type) && !(diagram.id === d.id && other.id === item.id))
       .map(other => [diagram.id+'/'+other.id,other.label+' · '+diagram.title]));
     if (id && !entries.some(([key]) => key === id)) entries.push([id,'Недоступный объект ('+id+')']);
@@ -1770,6 +1879,7 @@ $('import-file').onchange = async e => {
   } catch (error) { toast(error.message); }
 };
 try {
+  await loadBpmnMarkerMode();
   await refresh();
   saveStatus();
 } catch (error) {
@@ -1787,3 +1897,72 @@ new ResizeObserver(() => {
     fit();
   }
 }).observe(canvas);
+
+function simulationProperties(focusId) {
+  const d = active();
+  if (!supportedSimulation(d)) return;
+  if (sourceDirty()) { toast('Сначала примените изменения JSON.'); return; }
+  openSimulation(withProcessDetails(d),{modal,download,esc,request,focusId,catalogObjects,save:config=>{
+    if(active()!==d) throw new Error('Диаграмма обновилась. Откройте имитацию заново.');
+    mutate(diagram=>{diagram.simulation=config;});
+  }});
+};
+
+$('simulation').onclick = () => simulationProperties();
+
+$('palette-filter').addEventListener('input',renderPalette);
+
+function catalogChanged(list){
+  catalogObjects=list;
+  renderList();
+  if(active()&&mode==='visual'){renderInspector();renderScene();$('diagram-title').textContent=hydrateDiagram(active(),catalogObjects).title;$('crumb').textContent=hydrateDiagram(active(),catalogObjects).title;}
+}
+async function catalogDialog(link=false){
+  if(sourceDirty()){toast('Сначала примените изменения JSON.');return;}
+  const d=active(),node=d?.nodes.find(n=>n.id===selected),item=node??d;
+  if(link&&(!d||!compatibleObjectTypes(d.notation,node).length))return;
+  try {
+    catalogObjects=await request('/api/catalog');
+    openCatalog({objects:catalogObjects,diagrams:workspaceDiagrams().map(withProcessDetails),modal,request,onChange:catalogChanged,toast,
+      focusUsage:usage=>{dialog.close();choose(usage.diagramId);selected=usage.nodeId??null;renderInspector();renderScene();fit();if(usage.kind==='resource')simulationProperties();},
+      ...(link?{linkContext:{notation:d.notation,node,objectId:item.objectId,title:d.title},attach:object=>{
+        if(active()!==d||node&&!d.nodes.includes(node)){toast('Диаграмма изменилась. Откройте справочник снова.');dialog.close();return;}
+        const displayed=hydrateDiagram(d,catalogObjects),shown=node?displayed.nodes.find(x=>x.id===node.id):displayed;
+        mutate(()=>{
+          const label=node?'label':'title';
+          item[label]=object?.name??shown[label];
+          if(object){item.objectId=object.id;if(object.type==='process'&&d.notation!=='idef0')item.code=object.code??'';}
+          else {delete item.objectId;if(shown.code!==undefined&&d.notation!=='idef0')item.code=shown.code;}
+        });dialog.close();toast(object?'Связь с объектом сохранена':'Объект отсоединен');
+      }}:{})
+    });
+  }catch(e){toast(e.message);}
+}
+function checkDiagram(){
+  const d=active();if(!d)return;
+  if(sourceDirty()){toast('Сначала примените изменения JSON.');return;}
+  openValidation(withProcessDetails(d),{diagrams:workspaceDiagrams().map(withProcessDetails),modal,esc,
+    highlightIssues:issues=>{validationMarks={diagramId:d.id,issues};renderScene();if(issues.length)dialog.close();},
+    focusIssue:issue=>{
+      validationMarks={diagramId:d.id,issues:[issue]};
+      selected=issue.nodeIds.find(id=>d.nodes.some(n=>n.id===id))??issue.edgeIds.find(id=>d.edges.some(e=>e.id===id))??null;
+      dialog.close();renderInspector();renderScene();
+      const n=d.nodes.find(node=>node.id===selected);
+      if(n){view.x=canvas.clientWidth/2-(n.x+n.w/2)*view.s;view.y=canvas.clientHeight/2-(n.y+n.h/2)*view.s;renderScene();}
+    }});
+}
+async function versionHistory(){
+  const d=active();if(!d)return;
+  if(sourceDirty()){toast('Сначала примените изменения JSON.');return;}
+  await flush(d.id);
+  if(pending.has(d.id)||writing.has(d.id)||failures.has(d.id)){toast('Сначала сохраните текущую диаграмму.');return;}
+  if(active()!==d)return;
+  try{await openVersionHistory(d,{revision:documents.get(d.id).revision,modal,request,toast,restore:async(snapshot,expectedRevision)=>{
+    if(active()?.id!==d.id||sourceDirty()||pending.has(d.id)||writing.has(d.id))throw Error('Диаграмма изменилась. Откройте историю повторно.');
+    const saved=await request('/api/diagrams/'+d.id,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({diagram:snapshot,revision:expectedRevision})});
+    documents.set(d.id,saved);selected=null;undo=[];redo=[];validationMarks={diagramId:null,issues:[]};dialog.close();render();fit();toast('Версия восстановлена как новая ревизия.');
+  }});}catch(e){toast(e.message);}
+}
+$('catalog-open').onclick=()=>catalogDialog(false);
+$('validate-model').onclick=checkDiagram;
+$('versions').onclick=versionHistory;

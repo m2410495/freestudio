@@ -28,8 +28,8 @@ export function reportKeys(notation, scope, type) {
   if (['task','subprocess','activity','function','process'].includes(type)) {
     return ['description','start','result','deadline','assignments',...(['task','subprocess'].includes(type) ? ['laneId'] : [])];
   }
-  if (['role','lane','system'].includes(type)) return ['subject'];
-  if (['boundary','data','document','database'].includes(type)) return ['document','objectType'];
+  if (['role','lane','pool','externalPool','collapsedPool','system','systemModule','systemFunction'].includes(type)) return ['subject'];
+  if (['boundary','externalReference','data','document','database','datastore','material','information','term','objectGroup','other'].includes(type)) return ['document','objectType'];
   return [];
 }
 export function normalizeReport(value, path, check, key, fields) {

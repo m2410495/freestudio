@@ -3,15 +3,26 @@ import { readFile, mkdir, rename, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { collectBranches, detachDiagram, example, isProcessNode, types, uid, validateDiagram } from './model.mjs';
 import { address, host, port, permitsRequest } from './network.mjs';
+import {listSimulations,getSimulation,performSimulation} from './simulation-store.mjs';
+import {createVersionStore} from './versions.mjs';
+import {createCatalogStore} from './catalog-store.mjs';
+import {hydrateDiagram,validateCatalogLinks} from './catalog.mjs';
+import {readBS6Markers,isLocalMarkerRequest} from './bs6-markers.mjs';
 const dataDir = new URL('./data/', import.meta.url);
 const dataFile = new URL('diagrams.json', dataDir);
 const tempFile = new URL('diagrams.tmp', dataDir);
 const folderFile = new URL('folders.json', dataDir);
 const folderTemp = new URL('folders.tmp', dataDir);
+const versionStore=createVersionStore();
+const catalogStore=await createCatalogStore();
+const hydrate=d=>hydrateDiagram(d,catalogStore.list());
+const visibleEntry=item=>({...item,diagram:hydrate(item.diagram)});
 let documents;
 let folders = [];
 
 async function save(next) {
+  const objects=catalogStore.list();for(const {diagram} of next)validateCatalogLinks(diagram,objects);
+  await versionStore.archiveChanged(documents??[],next);
   await mkdir(dataDir, { recursive: true });
   await writeFile(tempFile, JSON.stringify(next, null, 2), 'utf8');
   await rename(tempFile, dataFile);
@@ -37,8 +48,17 @@ const files = {
   '/app.mjs': ['app.mjs','text/javascript'],
   '/report-fields.mjs': ['report-fields.mjs','text/javascript'],
   '/reports.mjs': ['reports.mjs','text/javascript'],
+  '/simulation.mjs': ['simulation.mjs','text/javascript'],
+  '/simulation-ui.mjs': ['simulation-ui.mjs','text/javascript'],
+  '/simulation-reports.mjs': ['simulation-reports.mjs','text/javascript'],
   '/office-reports.mjs': ['office-reports.mjs','text/javascript'],
   '/model.mjs': ['model.mjs','text/javascript'],
+  '/notation-options.mjs': ['notation-options.mjs','text/javascript'],
+  '/catalog.mjs': ['catalog.mjs','text/javascript'],
+  '/catalog-ui.mjs': ['catalog-ui.mjs','text/javascript'],
+  '/validation.mjs': ['validation.mjs','text/javascript'],
+  '/validation-ui.mjs': ['validation-ui.mjs','text/javascript'],
+  '/versions-ui.mjs': ['versions-ui.mjs','text/javascript'],
   '/graphics.mjs': ['graphics.mjs','text/javascript'],
   '/json-editor.mjs': ['json-editor.mjs','text/javascript'],
   '/downloads/freestudio-diagram-json.zip': ['downloads/freestudio-diagram-json.zip','application/zip'],
@@ -158,14 +178,53 @@ async function readJson(request) {
 }
 createServer(async (request, response) => {
   response.setHeader('X-Content-Type-Options', 'nosniff');
-  response.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'");
+  response.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'");
   if (!permitsRequest(request)) {
     return json(response,403,{error:'Используйте адрес FreeStudio, на котором запущен сервер.'});
   }
   try {
     const path = new URL(request.url,address).pathname;
+    if(path==='/api/local-bpmn-markers'&&request.method==='GET'){
+      if(!isLocalMarkerRequest(request))return json(response,200,{available:false,markers:{}});
+      const markers=await readBS6Markers();
+      return json(response,200,{available:Object.keys(markers).length>0,markers});
+    }
+    if(await versionStore.handleGET(request,response,path,documents,json))return;
+    if(path==='/api/catalog'&&request.method==='GET')return json(response,200,catalogStore.list());
+    const catalogMatch=path.match(/^\/api\/catalog\/([a-zA-Z0-9_-]+)$/);
+    if(catalogMatch&&request.method==='GET'){
+      const object=catalogStore.get(catalogMatch[1]);return object?json(response,200,object):json(response,404,{error:'Объект не найден.'});
+    }
+    if(path==='/api/catalog'&&request.method==='POST'||catalogMatch&&request.method==='PUT'){
+      if(request.headers['content-type']?.split(';')[0]!=='application/json')return json(response,415,{error:'Ожидается application/json.'});
+      try{
+        const body=await readJson(request);
+        const object=path==='/api/catalog'?await catalogStore.create(body):await catalogStore.update(catalogMatch[1],body,body.revision);
+        return json(response,path==='/api/catalog'?201:200,object);
+      }catch(e){return json(response,e.status??400,{error:e.message,path:e.path});}
+    }
+    if (path === '/api/simulations' && request.method === 'GET') {
+      return json(response,200,listSimulations(new URL(request.url,address).searchParams.get('diagramId')));
+    }
+    const simulationMatch=path.match(/^\/api\/simulations\/([a-zA-Z0-9_-]+)$/);
+    if(simulationMatch && request.method==='GET'){
+      const record=await getSimulation(simulationMatch[1]);
+      return record?json(response,200,record):json(response,404,{error:'Имитация не найдена.'});
+    }
+    if(path==='/api/simulations' && request.method==='POST'){
+      if(request.headers['content-type']?.split(';')[0]!=='application/json')return json(response,415,{error:'Ожидается application/json.'});
+      try{
+        const body=await readJson(request);
+        const snapshot=validateDiagram(body.diagram);
+        if(!documents.some(x=>x.diagram.id===snapshot.id))return json(response,404,{error:'Диаграмма не найдена. Сначала сохраните её.'});
+        validateCatalogLinks(snapshot,catalogStore.list());
+        const model=hydrate(snapshot);
+        const record=await performSimulation(model,model.simulation,uid(),documents.map(x=>hydrate(x.diagram)));
+        return json(response,201,record);
+      }catch(e){return json(response,400,{error:e.message,path:e.path});}
+    }
     if (request.method === 'GET') {
-      if (path === '/api/diagrams') return json(response,200,documents);
+      if (path === '/api/diagrams') return json(response,200,documents.map(visibleEntry));
       if (path === '/api/folders') return json(response,200,folders);
       if (path === '/api/mcp') {
         return json(response,200,{mcpServers:{freestudio:{command:process.execPath,args:[fileURLToPath(new URL('./mcp.mjs',import.meta.url))],env:{FREESTUDIO_HOST:host,FREESTUDIO_PORT:String(port)}}}});
@@ -173,7 +232,7 @@ createServer(async (request, response) => {
       const record = path.match(/^\/api\/diagrams\/([a-zA-Z0-9_-]+)$/);
       if (record) {
         const item = documents.find(({diagram}) => diagram.id === record[1]);
-        return item ? json(response,200,item) : json(response,404,{error:'Диаграмма не найдена.'});
+        return item ? json(response,200,visibleEntry(item)) : json(response,404,{error:'Диаграмма не найдена.'});
       }
       if (Object.hasOwn(files,path)) {
         const [file,mime] = files[path];
@@ -242,6 +301,7 @@ createServer(async (request, response) => {
       try {
         const body = await readJson(request);
         diagram = validateDiagram(body.diagram);
+        validateCatalogLinks(diagram,catalogStore.list());
         revision = body.revision;
         if (diagram.id !== match[1] || !Number.isSafeInteger(revision) || revision < 0) throw new Error('Проверьте ID и версию диаграммы.');
         if (body.newProcess !== undefined) {

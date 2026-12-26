@@ -20,7 +20,7 @@
       <button class="button subtle" id="mcp-open" type="button"></button>
       <button class="button subtle" id="import-global" type="button"></button>
       <input id="import-file" type="file" accept=".json,application/json" hidden>
-      <button class="button" id="reports" type="button" hidden></button>
+      <button class="button subtle" id="catalog-open" type="button">Справочник</button><button class="button subtle" id="validate-model" type="button" hidden>Проверка</button><button class="button subtle" id="versions" type="button" hidden>Версии</button><button class="button" id="simulation" type="button" hidden>Имитация и ФСА</button><button class="button" id="reports" type="button" hidden></button>
       <button class="button primary" id="export" type="button"></button>
     </div>
   </header>
@@ -33,7 +33,7 @@
       </div>
       <div class="palette-section">
         <div class="pane-heading"><h2>Фигуры</h2><span id="palette-tag" class="tag"></span></div>
-        <div id="palette"></div>
+        <div class="palette-marker-mode"><button id="bpmn-marker-mode" class="button subtle" type="button" aria-pressed="false" disabled title="Проверка локальных маркеров BS6">BPMN: FreeStudio</button></div><div class="palette-search"><input type="search" id="palette-filter" placeholder="Поиск фигур…" aria-label="Поиск фигур"></div><div id="palette"></div>
         <p class="hint">Перетащите фигуру на холст или нажмите, чтобы разместить её.</p>
       </div>
       <div class="left-footer"><button id="help" class="button subtle" type="button"></button></div>

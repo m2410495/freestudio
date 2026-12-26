@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { diagramDocument, validateDiagram, validateDocument } from '../model.mjs';
 import { availableReports, buildReport } from '../reports.mjs';
 import { toSVG } from '../graphics.mjs';
-import { makeOfficeReport } from '../office-reports.mjs';
+import { makeOfficeReport, officeReportFilename } from '../office-reports.mjs';
 
 const directory = new URL('./fixtures/',import.meta.url);
 const diagrams = readdirSync(directory).map(name => JSON.parse(readFileSync(new URL(name,directory),'utf8')));
@@ -39,8 +39,10 @@ test('IDEF0 includes parent, child, typed flows and no ICOM mechanisms in docume
   assert.equal(description.sections.filter(s => s.diagram).length,2);
   assert.ok(description.sections.find(s => s.heading === 'Управление функции'));
   const docs = get('idef0','documents');
-  assert.equal(docs.sections.length,1);
-  assert.equal(docs.sections[0].rows.length,2);
+  assert.equal(docs.sections.length,2);
+  assert.equal(docs.sections.flatMap(s=>s.rows).length,2);
+  assert.equal(docs.sections[0].headers[7],'Предыдущая/Следующая единица деятельности');
+  assert.equal(docs.sections[0].heading,'Заявка клиента');
   const descendant = get('idef0-a0','description');
   assert.equal(descendant.sections.filter(s => s.diagram).length,2);
   assert.ok(toSVG(descendant.sections[0].diagram).includes('A-0'));
@@ -93,4 +95,37 @@ test('additional BS6 forms use independent data and verified role categories',()
   assert.match(check.sections[11].result,/Топология/);
   const roles = get('bpmn','roleMatrix');
   assert.ok(roles.legend.some(([code,name]) => code === 'ПУ' && name === 'Прочий участник'));
+});
+
+test('BPMN and EPC structural checks are exportable',async()=>{
+  for(const notation of ['bpmn','epc']){
+    const report=get(notation,'check');
+    assert.match(report.title,new RegExp(notation.toUpperCase()));
+    assert.ok(report.sections.some(s=>s.text==='Достижимость элементов от начальных событий'));
+    assert.ok((await makeOfficeReport(report)).name.endsWith('.docx'));
+  }
+});
+
+test('Business Studio report filenames match the seven locally observed basename patterns',()=>{
+  const process='A6 Закупки и снабжение',code='A6',expected=[
+    ['description','Описание функции IDEF0', "Описание функции IDEF0 'A6 Закупки и снабжение'.docx"],
+    ['documents','Документооборот единицы деятельности', "Документооборот единицы деятельности 'A6 Закупки и снабжение'.docx"],
+    ['children','Описание дочерних единиц деятельности', "Описание дочерних единиц деятельности 'A6 Закупки и снабжение'.docx"],
+    ['descendants','Описание единицы деятельности и потомков', "Описание единицы деятельности и потомков 'A6 Закупки и снабжение'.docx"],
+    ['sadt','Стрелки SADT',"Стрелки SADT 'A6 Закупки и снабжение'.docx"],
+    ['check','Проверка правильности построения диаграммы SADT','Проверка правильности построения диаграммы SADT A6 Закупки и снабжение.docx'],
+    ['roleMatrix','Матрица ответственности единицы деятельности с ролями','Матрица с ролями A6.xlsx']
+  ];
+  for (const [type,title,filename] of expected) assert.equal(officeReportFilename({type,title,name:process,code,format:type==='roleMatrix'?'xlsx':'docx'}),filename);
+  assert.equal(officeReportFilename({type:'matrix',title:'Матрица ответственности единицы деятельности',name:process,code,format:'xlsx'}),'Матрица A6.xlsx');
+  const actual=get('idef0','description');
+  assert.match(officeReportFilename(actual),/^Описание функции IDEF0 'A0 .+'\.docx$/);
+  const position=get('org','position',{targetId:'sales'});
+  assert.equal(officeReportFilename(position),"Должностная инструкция 'Менеджер по продажам'.docx");
+  const matrix=get('org','subject',{targetId:'sales'});
+  assert.equal(officeReportFilename(matrix),"Матрица ответственности оргединицы 'Менеджер по продажам'.xlsx");
+  const invalid=officeReportFilename({type:'description',title:'Описание процесса BPMN',name:'A1 Заказ: / \\ ? "тест" '+ 'а'.repeat(250),format:'docx'});
+  assert.ok(invalid.length<=225);
+  assert.ok(!/[<>:"/\\|?*\x00-\x1f]/.test(invalid));
+  assert.ok(invalid.endsWith("'.docx"));
 });

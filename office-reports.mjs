@@ -81,11 +81,11 @@ const docTable = (table,width) => {
   const widths = table.widths.map(v => Math.round(width*v/100));
   const mergeColumns = table.mergeRoute ? [0,1,2,3,4] : table.mergeColumns ?? [];
   const mergeKey = table.mergeGroup ?? ((cells,i) => i <= 1 ? cells[i] : JSON.stringify(cells.slice(1,3)));
-  const cell = (value,width,{header = false,span = 1,merge = '',continued = false} = {}) => `<w:tc><w:tcPr>
+  const cell = (value,width,{header = false,span = 1,merge = '',continued = false,label = false,bar = 0,keep = false} = {}) => `<w:tc><w:tcPr>
     <w:tcW w:w="${width}" w:type="dxa"/>${span > 1 ? `<w:gridSpan w:val="${span}"/>` : ''}
     ${merge === 'start' ? '<w:vMerge w:val="restart"/>' : merge === 'continue' ? '<w:vMerge/>' : ''}
-    ${header ? '<w:shd w:val="clear" w:fill="C9C9C9"/><w:vAlign w:val="center"/>' : ''}
-    </w:tcPr>${p(continued ? '' : value,{size:9,bold:header,align:header ? 'center' : undefined,after:0})}</w:tc>`;
+    ${header || label ? '<w:shd w:val="clear" w:fill="C9C9C9"/><w:vAlign w:val="center"/>' : ''}
+    </w:tcPr>${bar>0 && !continued ? '<w:p><w:r><w:rPr><w:color w:val="F49A32"/><w:sz w:val="18"/></w:rPr><w:t>'+ '▰'.repeat(Math.max(1,Math.round(bar*7)))+'</w:t></w:r><w:r><w:rPr><w:sz w:val="18"/></w:rPr><w:t xml:space="preserve"> '+xml(value)+'</w:t></w:r></w:p>' : p(continued ? '' : value,{size:table.compact && header ? 8 : 9,bold:header||label,align:header ? 'center' : undefined,after:0,keep:table.compact&&(header||keep)})}</w:tc>`;
   const headerRow = cells => `<w:tr><w:trPr><w:tblHeader/></w:trPr>${cells.join('')}</w:tr>`;
   let header;
   if (table.headerGroups) {
@@ -108,14 +108,15 @@ const docTable = (table,width) => {
     const same = other => other && other[i] === value && mergeKey(other,i) === mergeKey(cells,i);
     const continued = merge && same(table.rows[index-1]);
     const start = merge && !continued && same(table.rows[index+1]);
-    return cell(value,widths[i],{merge:continued ? 'continue' : start ? 'start' : '',continued});
+    const values=table.bars?.[i],bar=values&&values[index]>0?values[index]/Math.max(...values):0;
+    return cell(value,widths[i],{merge:continued ? 'continue' : start ? 'start' : '',continued,label:table.labelColumn&&i===0,bar,keep:table.noHeader&&index<table.rows.length-1});
   }).join('')}</w:tr>`;
   return `<w:tbl><w:tblPr><w:tblW w:w="${width}" w:type="dxa"/><w:tblBorders>${borders}</w:tblBorders>
-    <w:tblLayout w:type="fixed"/><w:tblCellMar><w:top w:w="60" w:type="dxa"/><w:left w:w="95" w:type="dxa"/><w:bottom w:w="60" w:type="dxa"/><w:right w:w="95" w:type="dxa"/></w:tblCellMar></w:tblPr>
+    <w:tblLayout w:type="fixed"/><w:tblCellMar><w:top w:w="${table.compact?25:60}" w:type="dxa"/><w:left w:w="95" w:type="dxa"/><w:bottom w:w="${table.compact?25:60}" w:type="dxa"/><w:right w:w="95" w:type="dxa"/></w:tblCellMar></w:tblPr>
     <w:tblGrid>${widths.map(v => `<w:gridCol w:w="${v}"/>`).join('')}</w:tblGrid>
-    ${header}${table.rows.map(row).join('')}</w:tbl>`;
+    ${table.noHeader?'':header}${table.rows.map(row).join('')}</w:tbl>`;
 };
-const portrait = [11906,16838,851,1418,851,851,709];
+const portrait = [11906,16838,1418,851,851,851,709];
 const epcPortrait = [11906,16838,1418,851,851,851,567];
 const landscape = [16838,11906,851,851,1418,851,567];
 const processTable = [16838,11906,1134,1134,1418,851,709];
@@ -150,6 +151,9 @@ async function docx(report,renderPNG) {
       output += endSection(portrait,false);
       layout = report.type === 'documents' ? landscape : portrait;
     }
+  } else if (report.type.startsWith('simulation-')) {
+    layout=landscape;
+    output+=p(report.name,{size:14,bold:true,align:'center',after:150,keep:true})+p('Отчет',{size:12,align:'center',after:270,keep:true});
   } else if (['children','sadt','check'].includes(report.type)) {
     layout = report.type === 'sadt' ? epcPortrait : report.type === 'check' ? [11906,16838,1418,851,1134,1134,709] : landscape;
     output += p(report.title,{size:18,bold:true,align:'center',after:150,keep:true})+
@@ -273,10 +277,34 @@ function xlsx(report) {
   });
 }
 
+// Business Studio 6 default export basenames. Individual templates may have
+// their own naming rule; do not alter the actual OOXML extension or embed macros.
+export function officeReportFilename(report) {
+  const clean = value => String(value ?? '').replace(/[<>:"/\\|?*\x00-\x1f]/g,'-').replace(/\s+/g,' ').trim().replace(/[. ]+$/,'');
+  const label=clean(report.name), title=clean(report.title), code=clean(report.code);
+  let prefix, target, quoted=true;
+  if (report.type.startsWith('simulation-')) {
+    prefix=clean(report.filenameTitle || report.name);
+    target=clean(report.filenameSubject || report.title);
+  } else if (report.type==='roleMatrix' || report.type==='matrix') {
+    prefix=report.type==='roleMatrix'?'Матрица с ролями':'Матрица';
+    target=code || label;quoted=false;
+  } else {
+    prefix=title;target=label;quoted=report.type!=='check';
+  }
+  if (!prefix) prefix='Отчет';
+  const limit=220;
+  const suffix=target ? (quoted?" '":" ") : '';
+  const tail=target && quoted?"'":'';
+  prefix=prefix.slice(0,limit-suffix.length-tail.length).trimEnd();
+  target=target.slice(0,Math.max(0,limit-prefix.length-suffix.length-tail.length)).trimEnd();
+  return prefix+(target?suffix+target+tail:'')+'.'+report.format;
+}
+
 export async function makeOfficeReport(report,{renderPNG} = {}) {
   const extension = report.format;
-  const name = (report.name+' — '+report.title).replace(/[<>:"/\\|?*\x00-\x1f]/g,'-').slice(0,220);
+  const name = officeReportFilename(report);
   const mime = extension === 'xlsx' ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' :
     'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
-  return {bytes:extension === 'xlsx' ? xlsx(report) : await docx(report,renderPNG),name:name+'.'+extension,mime};
+  return {bytes:extension === 'xlsx' ? xlsx(report) : await docx(report,renderPNG),name,mime};
 }

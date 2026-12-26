@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { officeReportFilename } from '../office-reports.mjs';
+import { buildReport } from '../reports.mjs';
 
 const root = new URL('../',import.meta.url);
 const {chromium} = createRequire(import.meta.url)(process.env.FREESTUDIO_PLAYWRIGHT ?? 'playwright');
@@ -41,7 +43,7 @@ try {
     const types = d.notation === 'org' ?
       [['department','commercial'],['position','sales'],['subject','sales']] :
       ['description','documents','matrix','regulation','children','descendants','roleMatrix',
-        ...(d.notation === 'idef0' ? ['sadt','check'] : [])].map(t => [t]);
+        'check',...(d.notation === 'idef0' ? ['sadt'] : [])].map(t => [t]);
     for (const [type,target] of types) {
       await page.locator('#reports').click();
       await page.locator('#report-type').selectOption(type);
@@ -52,6 +54,7 @@ try {
       const extension = ['matrix','subject','roleMatrix'].includes(type) ? 'xlsx' : 'docx';
       assert.ok(download.suggestedFilename().endsWith('.'+extension));
       assert.match(download.suggestedFilename(),/[А-Яа-я]/);
+      assert.equal(download.suggestedFilename(),officeReportFilename(buildReport(diagrams,{diagramId:d.id,type,targetId:target})));
       await download.saveAs(join(out,d.notation+'-'+type+'.'+extension));
     }
   }
@@ -90,7 +93,7 @@ try {
   });
   assert.match(JSON.stringify(result),/Проверено через интерфейс/);
   assert.deepEqual(errors,[]);
-  console.log('26 reports downloaded; metadata, SVG, JSON import, IDEF0 navigation and MCP verified.');
+  console.log('28 reports downloaded; metadata, SVG, JSON import, IDEF0 navigation and MCP verified.');
 } finally {
   if (browser) await browser.close();
   mcp?.kill();

@@ -1,0 +1,177 @@
+{
+  "notation": "bpmn",
+  "title": "Пример — обработка заявок",
+  "simulation": {
+    "name": "Учебный пример имитации",
+    "startDate": "2026-01-05T09:00",
+    "horizon": 480,
+    "step": 1,
+    "timeBin": 10,
+    "costBin": 10,
+    "seed": 1,
+    "instances": 20,
+    "arrival": {
+      "type": "constant",
+      "value": 8
+    },
+    "currency": "руб.",
+    "calendar": {
+      "start": 540,
+      "end": 1080,
+      "days": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ]
+    },
+    "resources": [
+      {
+        "id": "clerk",
+        "type": "work",
+        "name": "Оператор",
+        "capacity": 1,
+        "cost": 600
+      },
+      {
+        "id": "analyst",
+        "type": "work",
+        "name": "Специалист",
+        "capacity": 1,
+        "cost": 900
+      },
+      {
+        "id": "paper",
+        "type": "material",
+        "name": "Бланки",
+        "stock": 40,
+        "cost": 5,
+        "unit": "шт."
+      },
+      {
+        "id": "fee",
+        "type": "fixed",
+        "name": "Обработка в системе",
+        "cost": 10
+      },
+      {
+        "id": "product",
+        "type": "product",
+        "name": "Оформленная заявка",
+        "unit": "шт.",
+        "cost": 0
+      }
+    ],
+    "operations": {
+      "register": {
+        "duration": {
+          "type": "uniform",
+          "min": 4,
+          "max": 10
+        },
+        "delay": {
+          "type": "constant",
+          "value": 2
+        },
+        "cost": 0,
+        "priority": 0,
+        "resources": {
+          "clerk": 1,
+          "paper": 1
+        }
+      },
+      "check": {
+        "duration": {
+          "type": "triangular",
+          "min": 10,
+          "mode": 15,
+          "max": 20
+        },
+        "delay": {
+          "type": "constant",
+          "value": 0
+        },
+        "cost": 0,
+        "priority": 0,
+        "resources": {
+          "analyst": 1,
+          "fee": 1
+        },
+        "outputs": {
+          "product": 1
+        },
+        "costShares": {
+          "product": 100
+        }
+      }
+    },
+    "events": {},
+    "probabilities": {}
+  },
+  "nodes": [
+    {
+      "id": "start",
+      "type": "start",
+      "label": "Заявка получена",
+      "x": 60,
+      "y": 140,
+      "w": 36,
+      "h": 36,
+      "code": ""
+    },
+    {
+      "id": "register",
+      "type": "task",
+      "label": "Зарегистрировать заявку",
+      "x": 170,
+      "y": 130,
+      "w": 144,
+      "h": 66,
+      "code": ""
+    },
+    {
+      "id": "check",
+      "type": "task",
+      "label": "Проверить и оформить заявку",
+      "x": 375,
+      "y": 130,
+      "w": 144,
+      "h": 66,
+      "code": ""
+    },
+    {
+      "id": "end",
+      "type": "end",
+      "label": "Заявка оформлена",
+      "x": 580,
+      "y": 140,
+      "w": 36,
+      "h": 36,
+      "code": ""
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "from": "start",
+      "to": "register",
+      "kind": "sequence",
+      "label": ""
+    },
+    {
+      "id": "e2",
+      "from": "register",
+      "to": "check",
+      "kind": "sequence",
+      "label": ""
+    },
+    {
+      "id": "e3",
+      "from": "check",
+      "to": "end",
+      "kind": "sequence",
+      "label": ""
+    }
+  ]
+}
