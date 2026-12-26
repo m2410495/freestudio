@@ -2,10 +2,14 @@ import { types, edgeKinds, epcRoleKinds, makeNode, example, uid, validateDiagram
 import { icon, shape, escape as esc, renderGraph, bounds, exportBounds, toSVG, portPoint, orthogonal, linePath, roundedPath, idefGeometry, framePoint, orgGeometry, moveOrgSegment } from './graphics.mjs';
 import { inspectSource, describeDiagnostic, sourceDiagnostic } from './json-editor.mjs';
 
+import { reportFields, reportKeys, responsibilityLabels, documentOperations } from './report-fields.mjs';
+import { availableReports, buildReport, reportTargets, reportTitle, reportTypes } from './reports.mjs';
+import { makeOfficeReport } from './office-reports.mjs';
+
 const $ = id => document.getElementById(id);
 const canvas = $('canvas'), scene = $('scene'), dialog = $('modal');
 const button = (id, name, glyph) => { $(id).innerHTML = icon(glyph) + name; };
-button('export','Экспорт','export'); button('mcp-open','MCP','plug');
+button('export','Экспорт','export'); button('reports','Отчёты','export'); button('mcp-open','MCP','plug');
 button('import-global','Импорт','import');
 $('import-global').title = 'Импорт JSON';
 $('import-global').setAttribute('aria-label','Импорт JSON');
@@ -280,6 +284,7 @@ function render() {
     for (const id of ['notation','palette-tag','palette','inspector','counts','status-left','status-right','scene']) $(id).textContent = '';
     renderToolbar();
     $('export').disabled = true;
+    $('reports').hidden = true;
     $('diagram-stats').hidden = true;
     lastStatistics = '';
     $('source-panel').hidden = true;
@@ -304,6 +309,7 @@ function render() {
   $('source-panel').hidden = mode !== 'code';
   if (mode === 'code') resetSource();
   $('export').disabled = false;
+  $('reports').hidden = !availableReports(d).length;
   renderToolbar(); renderInspector(); renderScene();
 }
 const ctl = (action, glyph, title, label='', active=false, disabled=false) =>
@@ -466,6 +472,9 @@ function renderInspector() {
     }
     content += `<button type="button" class="button danger" data-action="delete-diagram">${icon('trash')}Удалить диаграмму</button>`;
   }
+  const scope = n ? 'node' : e ? 'edge' : 'diagram';
+  if (reportKeys(d.notation,scope,n?.type).length) content +=
+    '<button type="button" class="button subtle" data-action="report-properties">Данные для отчётов</button>';
   if (n || e) content += `<button type="button" class="button danger" data-action="remove">${icon('trash')}Удалить</button>`;
   $('inspector').innerHTML = content;
 }
@@ -484,6 +493,7 @@ function remove() {
       }
     }
     d.nodes = d.nodes.filter(n => n.id !== id);
+    for (const n of d.nodes) if (n.report?.laneId === id) delete n.report.laneId;
     d.edges = d.edges.filter(e => ![e.id,e.from,e.to].includes(id));
     if (d.notation === 'idef0') d.nodes = d.nodes.filter(n => n.type !== 'boundary' || !detached.has(n.id) ||
       d.edges.some(e => e.to === n.id || e.from === n.id));
@@ -503,6 +513,7 @@ function action(a) {
     const node = active().nodes.find(n => n.id === selected && isProcessNode(n.type));
     if (node) openProcess(node,a === 'select-process');
   }
+  if (a === 'report-properties') editReportProperties();
   if (a === 'delete-diagram') deleteDiagram();
   if (a === 'reset-label') {
     const edge = active().edges.find(e => e.id === selected);
@@ -853,7 +864,7 @@ function add(type, p) {
   Object.assign(n,alignNode(n,{x:position.x-n.w/2,y:position.y-n.h/2}));
   guides = [];
   setTool('select');
-  if (isProcessNode(type)) { selectProcess(n,true); return; }
+  if (isProcessNode(type) && type !== 'subprocess') { selectProcess(n,true); return; }
   selected = n.id;
   mutate(d => d.nodes.push(n));
 }
@@ -1010,7 +1021,7 @@ canvas.addEventListener('pointerup', e => {
     if (previousTap?.id === id && now-previousTap.time < 450) {
       previousTap = null;
       if (active().notation === 'idef0' && ended.node.type === 'activity') void decompose(id);
-      else if (isProcessNode(ended.node.type)) openProcess(ended.node);
+      else if (isProcessNode(ended.node.type) && (ended.node.type !== 'subprocess' || ended.node.processId)) openProcess(ended.node);
       else document.querySelector('#inspector textarea')?.focus();
     } else previousTap = { id,time:now };
   } else if (ended?.resize) renderScene();
@@ -1492,6 +1503,130 @@ async function rasterize(svg,width,height,mime,background) {
     return blob;
   } finally { URL.revokeObjectURL(url); }
 }
+function editReportProperties() {
+  if (sourceDirty()) { toast('Сначала примените изменения JSON.'); return; }
+  const d = active(), n = d.nodes.find(n => n.id === selected), e = d.edges.find(e => e.id === selected);
+  const scope = n ? 'node' : e ? 'edge' : 'diagram', item = n ?? e ?? d;
+  const keys = reportKeys(d.notation,scope,n?.type), report = item.report ?? {};
+  const referenceTypes = {
+    subject:['department','position','role','lane','system'],
+    manager:['position'], document:['data','document','database','boundary'],
+  };
+  const select = (name,label,options,value,empty = true) => `<label class="field"><span>${label}</span>
+    <select name="${name}">${empty ? '<option value="">Не задано</option>' : ''}${options.map(([id,text]) =>
+    `<option value="${esc(id)}" ${id === value ? 'selected' : ''}>${esc(text)}</option>`).join('')}</select></label>`;
+  const refValue = ref => ref ? (ref.diagramId ?? d.id)+'/'+ref.nodeId : '';
+  const decode = value => {
+    const [diagramId,nodeId] = value.split('/');
+    return diagramId === d.id ? {nodeId} : {diagramId,nodeId};
+  };
+  function refSelect(name,kind,value,label = reportFields[kind]) {
+    const id = refValue(value);
+    const entries = workspaceDiagrams().flatMap(diagram => diagram.nodes.filter(other =>
+      referenceTypes[kind].includes(other.type) && !(diagram.id === d.id && other.id === item.id))
+      .map(other => [diagram.id+'/'+other.id,other.label+' · '+diagram.title]));
+    if (id && !entries.some(([key]) => key === id)) entries.push([id,'Недоступный объект ('+id+')']);
+    return select(name,label,entries,id);
+  }
+  const assignment = (a = {}) => `<div class="report-assignment">
+    ${refSelect('assignee','subject',a.subject)}
+    ${refSelect('assignment-object','document',a.object,'Объект деятельности (при наличии)')}
+    ${select('kind','Отношение',Object.entries(responsibilityLabels),a.kind ?? 'performs',false)}
+    <label class="field"><span>Сокращение (при наличии)</span><input name="abbreviation" maxlength="20" value="${esc(a.code ?? '')}"></label>
+    <button class="button subtle" type="button" data-remove-assignment>Удалить назначение</button></div>`;
+  const controls = keys.filter(key => key !== 'assignments').map(key => {
+    if (referenceTypes[key]) return refSelect(key,key,report[key]);
+    if (key === 'laneId') return select(key,reportFields[key],d.nodes.filter(n => n.type === 'lane').map(n => [n.id,n.label]),report[key]);
+    if (key === 'operation') return select(key,reportFields[key],documentOperations.map(v => [v,v]),report[key]);
+    return `<label class="field"><span>${reportFields[key]}</span><textarea name="${key}" maxlength="4000" rows="2">${esc(report[key] ?? '')}</textarea></label>`;
+  }).join('');
+  modal('Данные для отчётов',`<form id="report-properties">${controls}
+    ${keys.includes('assignments') ? `<fieldset class="report-assignments"><legend>Отношения ответственности</legend>
+      <div id="report-assignment-list">${(report.assignments ?? []).map(assignment).join('')}</div>
+      <button class="button subtle" id="add-assignment" type="button">Добавить назначение</button></fieldset>` : ''}
+    <div class="dialog-actions"><button class="button primary">Сохранить</button></div></form>`);
+  const form = $('report-properties');
+  const list = $('report-assignment-list');
+  if (list) {
+    $('add-assignment').onclick = () => {
+      if (list.children.length < 100) list.insertAdjacentHTML('beforeend',assignment());
+    };
+    list.onclick = event => event.target.closest('[data-remove-assignment]')?.closest('.report-assignment').remove();
+  }
+  form.onsubmit = event => {
+    event.preventDefault();
+    if (active() !== d) { dialog.close(); toast('Диаграмма обновилась. Откройте свойства заново.'); return; }
+    const data = new FormData(form), next = {};
+    for (const key of keys.filter(key => key !== 'assignments')) {
+      const value = data.get(key)?.trim();
+      if (value) next[key] = referenceTypes[key] ? decode(value) : value;
+    }
+    const assignments = [...(list?.children ?? [])].flatMap(row => {
+      const subject = row.querySelector('[name=assignee]').value;
+      const code = row.querySelector('[name=abbreviation]').value.trim();
+      const object = row.querySelector('[name=assignment-object]').value;
+      return subject ? [{subject:decode(subject),kind:row.querySelector('[name=kind]').value,...(object ? {object:decode(object)} : {}),...(code ? {code} : {})}] : [];
+    });
+    if (assignments.length) next.assignments = assignments;
+    mutate(() => {
+      if (Object.keys(next).length) item.report = next;
+      else delete item.report;
+    });
+    dialog.close();
+  };
+}
+
+$('reports').onclick = () => {
+  const d = active();
+  if (!d) return;
+  if (sourceDirty()) { toast('Сначала примените изменения JSON.'); return; }
+  const types = availableReports(d);
+  modal('Отчёты',`<form id="report-export">
+    <label class="field"><span>Отчёт</span><select id="report-type">${types.map(id =>
+      `<option value="${id}">${reportTitle(id,d.notation)}</option>`).join('')}</select></label>
+    <label class="field" id="report-target-field"><span>Оргединица</span><select id="report-target"></select></label>
+    <label class="field" id="report-depth-field"><span>Глубина дочерних единиц</span><input id="report-depth" type="number" min="0" max="20" value="1" required></label>
+    <label class="field"><span>Формат</span><select id="report-format"></select></label>
+    <p id="report-error" role="status" hidden></p>
+    <div class="dialog-actions"><button class="button primary" id="report-download">Скачать</button></div></form>`);
+  const type = $('report-type'), target = $('report-target'), format = $('report-format');
+  const form = $('report-export'), submit = $('report-download'), error = $('report-error');
+  function options() {
+    const candidates = reportTargets(d,type.value);
+    $('report-target-field').hidden = d.notation !== 'org';
+    $('report-depth-field').hidden = d.notation === 'org' && type.value !== 'subject';
+    target.innerHTML = candidates.map(n => `<option value="${n.id}" ${n.id === selected ? 'selected' : ''}>${esc(n.label)}</option>`).join('');
+    const extension = reportTypes[type.value].format;
+    format.innerHTML = `<option value="${extension}">${extension.toUpperCase()}</option>`;
+  }
+  type.onchange = options;
+  options();
+  form.onsubmit = async event => {
+    event.preventDefault();
+    submit.disabled = true;
+    submit.textContent = 'Формирование…';
+    error.hidden = true;
+    try {
+      const settings = {diagramId:d.id,type:type.value,targetId:target.value,depth:Number($('report-depth').value)};
+      await refresh();
+      if (!dialog.open || $('report-export') !== form) return;
+      const diagrams = clone(workspaceDiagrams().map(withProcessDetails));
+      const report = buildReport(diagrams,settings);
+      const output = await makeOfficeReport(report,{renderPNG:async (svg,w,h) =>
+        new Uint8Array(await (await rasterize(svg,w,h,imageFormats.png,'white')).arrayBuffer())});
+      if (dialog.open && $('report-export') === form) {
+        download(output.bytes,output.name,output.mime);
+        dialog.close();
+      }
+    } catch (problem) {
+      error.textContent = problem.message;
+      error.hidden = false;
+    } finally {
+      submit.disabled = false;
+      submit.textContent = 'Скачать';
+    }
+  };
+};
 $('export').onclick = () => {
   if (!active()) return;
   const d = clone(withProcessDetails(active())), name = d.title.replace(/[<>:"/\\|?*\x00-\x1f]/g,'-');

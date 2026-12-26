@@ -1,0 +1,148 @@
+{
+  "id": "fixture-org",
+  "notation": "org",
+  "title": "Организационная структура",
+  "nodes": [
+    {
+      "id": "director",
+      "type": "position",
+      "label": "Генеральный директор",
+      "x": 307,
+      "y": 85,
+      "w": 120,
+      "h": 60,
+      "fill": "#ffffff",
+      "code": ""
+    },
+    {
+      "id": "commercial",
+      "type": "department",
+      "label": "Коммерческий отдел",
+      "x": 83,
+      "y": 224,
+      "w": 120,
+      "h": 60,
+      "fill": "#e8eef7",
+      "code": "",
+      "report": {
+        "description": "Подразделение по работе с заявками.",
+        "manager": {
+          "nodeId": "sales"
+        },
+        "tasks": "Регистрировать обращения.",
+        "functions": "Координировать обработку заявок."
+      }
+    },
+    {
+      "id": "operations",
+      "type": "department",
+      "label": "Операционный отдел",
+      "x": 307,
+      "y": 224,
+      "w": 120,
+      "h": 60,
+      "fill": "#e8eef7",
+      "code": ""
+    },
+    {
+      "id": "finance",
+      "type": "department",
+      "label": "Финансовый отдел",
+      "x": 531,
+      "y": 224,
+      "w": 120,
+      "h": 60,
+      "fill": "#e8eef7",
+      "code": ""
+    },
+    {
+      "id": "sales",
+      "type": "position",
+      "label": "Менеджер по продажам",
+      "x": 83,
+      "y": 357,
+      "w": 120,
+      "h": 60,
+      "fill": "#ffffff",
+      "code": "",
+      "report": {
+        "requirements": "Опыт сопровождения клиентов.",
+        "duties": "Проверять комплектность заявок.",
+        "rights": "Запрашивать недостающие сведения."
+      }
+    },
+    {
+      "id": "projects",
+      "type": "position",
+      "label": "Руководитель проектов",
+      "x": 307,
+      "y": 357,
+      "w": 120,
+      "h": 60,
+      "fill": "#ffffff",
+      "code": ""
+    },
+    {
+      "id": "accounting",
+      "type": "position",
+      "label": "Главный бухгалтер",
+      "x": 531,
+      "y": 357,
+      "w": 120,
+      "h": 60,
+      "fill": "#ffffff",
+      "code": ""
+    }
+  ],
+  "edges": [
+    {
+      "id": "65692302-0f6c-440e-8ed8-ddb246eae6bb",
+      "from": "director",
+      "to": "commercial",
+      "kind": "hierarchy",
+      "label": ""
+    },
+    {
+      "id": "494d7880-f20c-436d-9250-7b6c25347db5",
+      "from": "director",
+      "to": "operations",
+      "kind": "hierarchy",
+      "label": ""
+    },
+    {
+      "id": "91044868-a87c-4290-97c7-1bdb70ed8f10",
+      "from": "director",
+      "to": "finance",
+      "kind": "hierarchy",
+      "label": ""
+    },
+    {
+      "id": "60f470eb-bd54-41e3-91cc-146f9faf9686",
+      "from": "commercial",
+      "to": "sales",
+      "kind": "hierarchy",
+      "label": ""
+    },
+    {
+      "id": "ff90a1e9-e976-448a-b033-0a88a285e4eb",
+      "from": "operations",
+      "to": "projects",
+      "kind": "hierarchy",
+      "label": ""
+    },
+    {
+      "id": "747136da-9497-4164-a683-c1be85e26564",
+      "from": "finance",
+      "to": "accounting",
+      "kind": "hierarchy",
+      "label": ""
+    },
+    {
+      "id": "functional",
+      "from": "finance",
+      "to": "sales",
+      "kind": "functional",
+      "label": ""
+    }
+  ]
+}

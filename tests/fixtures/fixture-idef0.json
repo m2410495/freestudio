@@ -1,0 +1,114 @@
+{
+  "report": {
+    "result": "Подтверждённый заказ.",
+    "company": "Учебный пример"
+  },
+  "id": "fixture-idef0",
+  "notation": "idef0",
+  "title": "Исполнение заказа",
+  "nodes": [
+    {
+      "id": "input",
+      "type": "boundary",
+      "label": "Заявка клиента",
+      "x": 66,
+      "y": 242,
+      "w": 110,
+      "h": 30,
+      "fill": "#ffffff",
+      "code": "",
+      "report": {
+        "objectType": "Документ"
+      }
+    },
+    {
+      "id": "policy",
+      "type": "boundary",
+      "label": "Регламент обработки",
+      "x": 332,
+      "y": 95,
+      "w": 110,
+      "h": 30,
+      "fill": "#ffffff",
+      "code": ""
+    },
+    {
+      "id": "action",
+      "type": "activity",
+      "label": "Обработать заказ",
+      "x": 318,
+      "y": 212,
+      "w": 164,
+      "h": 85,
+      "fill": "#e8eef7",
+      "code": "0",
+      "report": {
+        "assignments": [
+          {
+            "subject": {
+              "nodeId": "sales",
+              "diagramId": "fixture-org"
+            },
+            "kind": "performs"
+          }
+        ]
+      }
+    },
+    {
+      "id": "staff",
+      "type": "boundary",
+      "label": "Менеджер",
+      "x": 332,
+      "y": 393,
+      "w": 110,
+      "h": 30,
+      "fill": "#ffffff",
+      "code": ""
+    },
+    {
+      "id": "output",
+      "type": "boundary",
+      "label": "Подтверждённый заказ",
+      "x": 598,
+      "y": 242,
+      "w": 110,
+      "h": 30,
+      "fill": "#ffffff",
+      "code": ""
+    }
+  ],
+  "edges": [
+    {
+      "id": "4dc8c989-ba00-460e-b2db-7885d521fe19",
+      "from": "input",
+      "to": "action",
+      "kind": "input",
+      "label": "Заявка клиента",
+      "report": {
+        "external": "Клиент",
+        "operation": "Получение"
+      }
+    },
+    {
+      "id": "0d537de5-33c9-4ee2-9601-f01a80d79650",
+      "from": "policy",
+      "to": "action",
+      "kind": "control",
+      "label": "Регламент обработки"
+    },
+    {
+      "id": "e2985ba9-7b93-4379-b6d3-f7ca507e3fa9",
+      "from": "action",
+      "to": "output",
+      "kind": "output",
+      "label": "Подтверждённый заказ"
+    },
+    {
+      "id": "a35fe0c6-e938-43c8-a169-e7279d5afe83",
+      "from": "staff",
+      "to": "action",
+      "kind": "mechanism",
+      "label": "Менеджер"
+    }
+  ]
+}

@@ -1,0 +1,38 @@
+[
+  {
+    "uri": "/upload/files/reglament_processa_bpmn.doc",
+    "rel": "BPMN\\web-Регламент процесса BPMN.doc"
+  },
+  {
+    "uri": "/upload/files/reglament_processa_epc.doc",
+    "rel": "EPC\\web-Регламент процесса EPC.doc"
+  },
+  {
+    "uri": "/upload/files/reglament_processa_idef0.doc",
+    "rel": "IDEF0\\web-Регламент процесса IDEF0.doc"
+  },
+  {
+    "uri": "/upload/files/polojenie_o_podrazdelenii.doc",
+    "rel": "Org\\web-Положение о подразделении.doc"
+  },
+  {
+    "uri": "/upload/files/doljnostnaya_instrukciya.doc",
+    "rel": "Org\\web-Должностная инструкция.doc"
+  },
+  {
+    "uri": "/upload/files/matrica_otvetstvennosti_subiecta.xls",
+    "rel": "Org\\web-Матрица ответственности субъекта.xls"
+  },
+  {
+    "uri": "/upload/files/documentooborot.doc",
+    "rel": "Shared\\web-Документооборот.doc"
+  },
+  {
+    "uri": "/upload/files/matrica_otvetstvennosti_processa.xls",
+    "rel": "Shared\\web-Матрица ответственности процесса.xls"
+  },
+  {
+    "uri": "/upload/files/bs_download_2026/matrica_otvetstvennosti_edinicy_deyatelnosti.docm",
+    "rel": "Shared\\web-Матрица ответственности единицы деятельности 2026.docm"
+  }
+]

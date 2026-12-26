@@ -1,3 +1,5 @@
+import { normalizeReport, reportKeys } from './report-fields.mjs';
+
 export const types = {
   org: { label: 'Оргструктура', icon: 'org', color: '#5267d8', shapes: {
     department: ['Подразделение', 120, 60, '#e8eef7'], position: ['Должность', 120, 60, '#ffffff'],
@@ -67,7 +69,7 @@ const idefBaseCode = d => d.parent?.code ?? d.rootCode;
 export const idefPage = d => idefBaseCode(d) === undefined ? 'A-0' : 'A' + idefBaseCode(d);
 export const processCode = d => d.notation === 'idef0' ? 'A' + (idefBaseCode(d) ?? '0') : d.code ?? '';
 export const processCaption = (label,code) => [code,label].filter(Boolean).join(' ');
-export const isProcessNode = type => type === 'process' || type === 'vadFunction';
+export const isProcessNode = type => ['process','vadFunction','subprocess'].includes(type);
 export const vadInset = ({w,h}) => Math.min(18,w*.15,h*.25);
 export function nextIdefCode(d) {
   const base = idefBaseCode(d);
@@ -246,12 +248,13 @@ export function validateDiagram(value, legacy = false) {
     const processId = isProcessNode(type) ? node.processId : undefined;
     if (processId !== undefined) check(key(processId) && processId !== value.id,
       'Укажите ID другой диаграммы.', path+'.processId');
+    const report = normalizeReport(node.report,path+'.report',check,key,reportKeys(value.notation,'node',type));
     const fill = types[value.notation].shapes[type][3];
     if (value.notation === 'org') {
       const [, defaultWidth,defaultHeight,color] = types.org.shapes[type];
       const width = oldOrg ? defaultWidth : w, height = oldOrg ? defaultHeight : h;
       if (oldOrg) { x += (w-width)/2; y += (h-height)/2; }
-      return { id,type,label,x,y,w:width,h:height,fill:color,code:'' };
+      return { id,type,label,x,y,w:width,h:height,fill:color,code:'',...report };
     }
     if (value.notation === 'idef0' && type === 'activity') {
       if (legacy && base === undefined && (!/^\d+$/.test(code) || usedCodes.has(code))) {
@@ -264,10 +267,14 @@ export function validateDiagram(value, legacy = false) {
         /^\d+$/.test(code)), 'Код функционального блока не соответствует уровню IDEF0 или уже занят.', path+'.code');
       usedCodes.add(code);
     }
-    return { id, type, label, x, y, w, h, fill, code, ...(processId ? {processId} : {}) };
+    return { id, type, label, x, y, w, h, fill, code, ...report, ...(processId ? {processId} : {}) };
   });
   const ids = new Set(claimed);
   const byId = new Map(nodes.map(n => [n.id,n]));
+  for (const [index,node] of nodes.entries()) {
+    if (node.report?.laneId) check(byId.get(node.report.laneId)?.type === 'lane',
+      'Укажите существующую дорожку этой диаграммы.',`nodes.${index}.report.laneId`);
+  }
   const edges = value.edges.map((edge,index) => {
     const path = `edges.${index}`;
     check(edge && typeof edge === 'object' && !Array.isArray(edge), 'Ожидается объект связи.', path);
@@ -323,11 +330,13 @@ export function validateDiagram(value, legacy = false) {
         check(!previous || point.x === previous.x || point.y === previous.y, 'Отрезки ручного маршрута должны быть горизонтальными или вертикальными.', path+`.waypoints.${i}`);
       }
     }
-    return { id, from, to, kind, label, ...ports, ...endpoints,
+    const report = normalizeReport(edge.report,path+'.report',check,key,reportKeys(value.notation,'edge'));
+    return { id, from, to, kind, label, ...ports, ...endpoints, ...report,
       ...(waypoints?.length ? {waypoints:waypoints.map(({x,y}) => ({x,y}))} : {}),
       ...(idef && labelOffset ? {labelOffset:{x:labelOffset.x,y:labelOffset.y}} : {}) };
   });
-  return { id: value.id, notation: value.notation, title: value.title, ...(diagramCode ? {code:diagramCode} : {}),
+  const report = normalizeReport(value.report,'report',check,key,reportKeys(value.notation,'diagram'));
+  return { ...report, id: value.id, notation: value.notation, title: value.title, ...(diagramCode ? {code:diagramCode} : {}),
     ...(folderId ? {folderId} : {}),
     ...(frameOrigin ? {frameOrigin:{x:frameOrigin.x,y:frameOrigin.y}} : {}),
     ...(rootCode !== undefined ? {rootCode} : {}),

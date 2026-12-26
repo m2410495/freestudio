@@ -47,17 +47,23 @@ function wrap(label, width) {
     return [...list, current];
   });
 }
-function lines(label, x, y, width, max = 4, anchor = 'middle') {
-  const all = wrap(label, width);
-  const items = all.slice(0, max);
-  if (all.length > max) items[max - 1] += '…';
-  const top = anchor === 'start' ? y : y - (items.length - 1) * 7;
-  return `<text x="${x}" y="${top}" text-anchor="${anchor}" dominant-baseline="central" fill="#222b3a" font-family="Segoe UI, Arial, sans-serif" font-size="13">${items.map((s,i) => `<tspan x="${x}" dy="${i ? 14 : 0}">${escape(s)}</tspan>`).join('')}</text>`;
+function lines(label, x, y, width, max = 4, anchor = 'middle', fit = false) {
+  let size = 13, step = 14, limit = max, all = wrap(label,width);
+  while (fit && all.length > limit && size > 8) {
+    size--;
+    step = size+1;
+    limit = Math.max(1,Math.floor(max*14/step));
+    all = wrap(label,width*13/size);
+  }
+  const items = all.slice(0,limit);
+  if (all.length > limit) items[limit-1] += '…';
+  const top = anchor === 'start' ? y : y - (items.length-1)*step/2;
+  return `<text x="${x}" y="${top}" text-anchor="${anchor}" dominant-baseline="central" fill="#222b3a" font-family="Segoe UI, Arial, sans-serif" font-size="${size}">${items.map((s,i) => `<tspan x="${x}" dy="${i ? step : 0}">${escape(s)}</tspan>`).join('')}</text>`;
 }
 const processFront = [[0,0],[.89,0],[.89,.89],[0,.89]];
 const processBack = [[.1,.11],[.91,.11],[1,.56],[.91,1],[.205,1],[.065,.42]];
 
-export function shape(n, active = false, glyph = false) {
+export function shape(n, active = false, glyph = false, fitLabels = false) {
   const { w, h, type, fill, label, code } = n;
   const mx = w/2, my = h/2;
   const org = ['department','position'].includes(type);
@@ -65,18 +71,19 @@ export function shape(n, active = false, glyph = false) {
   const style = `fill="${fill}" stroke="${border}" stroke-width="${active ? 2 : 1.2}"`;
   const rect = (r = 0) => `<rect width="${w}" height="${h}" rx="${r}" ${style}/>`;
   const circle = (extra = '') => `<ellipse cx="${mx}" cy="${my}" rx="${mx}" ry="${my}" ${style} ${extra}/>`;
-  let body = '', more = '', text = glyph ? '' : lines(label, mx, my, w - 24, Math.max(1, Math.floor((h - 8)/14)));
+  const labelLines = (label,x,y,width,max,anchor) => lines(label,x,y,width,max,anchor,fitLabels);
+  let body = '', more = '', text = glyph ? '' : labelLines(label, mx, my, w - 24, Math.max(1, Math.floor((h - 8)/14)));
   switch (type) {
     case 'process': {
       const polygon = points => `<polygon points="${points.map(([x,y]) => `${w*x},${h*y}`).join(' ')}" ${style}/>`;
       body = polygon(processBack) + polygon(processFront);
-      if (!glyph) text = lines(processCaption(label,code),w*.445,h*.445,w*.89-20,Math.max(1,Math.floor((h*.89-8)/14)));
+      if (!glyph) text = labelLines(processCaption(label,code),w*.445,h*.445,w*.89-20,Math.max(1,Math.floor((h*.89-8)/14)));
       break;
     }
     case 'vadFunction': {
       const inset = vadInset(n);
       body = `<path d="M0 0H${w-inset}L${w} ${my} ${w-inset} ${h}H0L${inset} ${my}Z" ${style}/>`;
-      if (!glyph) text = lines(processCaption(label,code),mx,my,w-2*inset-12,Math.max(1,Math.floor((h-8)/14)));
+      if (!glyph) text = labelLines(processCaption(label,code),mx,my,w-2*inset-12,Math.max(1,Math.floor((h-8)/14)));
       break;
     }
     case 'vadGroup':
@@ -85,27 +92,27 @@ export function shape(n, active = false, glyph = false) {
         const x = w-20;
         more = `<path d="M${x} 6h11l3 4-3 4h-11l3-4Z" fill="none" stroke="${border}" stroke-width=".8"/>`;
       }
-      if (!glyph) text = lines(processCaption(label,code),mx,Math.min(14,my),w-44,1);
+      if (!glyph) text = labelLines(processCaption(label,code),mx,Math.min(14,my),w-44,1);
       break;
     case 'text':
       body = glyph ? `<path d="M${w*.4} ${h*.2}H${w*.6} M${mx} ${h*.2}V${h*.8} M${w*.44} ${h*.8}H${w*.56}" fill="none" stroke="${border}" stroke-width="4"/>` :
         `<rect width="${w}" height="${h}" fill="transparent"/>`;
-      if (!glyph) text = lines(label,6,Math.min(12,my),w-12,Math.max(1,Math.floor((h-6)/14)),'start');
+      if (!glyph) text = labelLines(label,6,Math.min(12,my),w-12,Math.max(1,Math.floor((h-6)/14)),'start');
       break;
     case 'start': case 'intermediate': case 'end': case 'data':
       body = type === 'data' ? `<path d="M0 0H${w*.65}L${w} ${h*.3}V${h}H0Z M${w*.65} 0v${h*.3}H${w}" ${style}/>` : circle();
       if (type === 'end' || type === 'intermediate') more = `<ellipse cx="${mx}" cy="${my}" rx="${mx-3}" ry="${my-3}" fill="none" stroke="${border}" stroke-width="${type === 'end' ? 3 : 1}"/>`;
-      text = glyph ? '' : lines(label, mx, h + 14, 105, 2);
+      text = glyph ? '' : labelLines(label, mx, h + 14, 105, 2);
       break;
     case 'exclusive': case 'parallel':
       body = `<path d="M${mx} 0 ${w} ${my} ${mx} ${h} 0 ${my}Z" ${style}/>`;
       more = `<path d="${type === 'exclusive' ? `M${mx-8} ${my-8}l16 16m0-16-16 16` : `M${mx-9} ${my}h18m-9-9v18`}" fill="none" stroke="#313747" stroke-width="3"/>`;
-      text = glyph ? '' : lines(label, mx, h + 14, 105, 2);
+      text = glyph ? '' : labelLines(label, mx, h + 14, 105, 2);
       break;
     case 'lane':
       body = rect();
       more = `<rect x="0" y="0" width="31" height="${h}" fill="#e8eef7" stroke="${border}"/>`;
-      text = glyph ? '' : `<g transform="translate(15 ${my}) rotate(-90)">${lines(label,0,0,h-15,1)}</g>`;
+      text = glyph ? '' : `<g transform="translate(15 ${my}) rotate(-90)">${labelLines(label,0,0,h-15,1)}</g>`;
       break;
     case 'event':
       body = `<path d="M15 0H${w-15}L${w} ${my} ${w-15} ${h}H15L0 ${my}Z" ${style}/>`;
@@ -114,7 +121,7 @@ export function shape(n, active = false, glyph = false) {
       body = circle();
       const chord = my*Math.sqrt(1-.75**2);
       more = `<path d="M${w/8} ${my-chord}V${my+chord}" stroke="${border}" fill="none"/>`;
-      if (!glyph) text = lines(label,mx+w/24,my,w*.7,Math.max(1,Math.floor((h-8)/14)));
+      if (!glyph) text = labelLines(label,mx+w/24,my,w*.7,Math.max(1,Math.floor((h-8)/14)));
       break;
     }
     case 'xor': case 'and': case 'or':
@@ -128,7 +135,7 @@ export function shape(n, active = false, glyph = false) {
       const ry = h*.15, band = h*.066;
       body = `<path d="M0 ${ry}H${w}V${h-ry}a${mx} ${ry} 0 0 1 -${w} 0Z" ${style}/><ellipse cx="${mx}" cy="${ry}" rx="${mx}" ry="${ry}" ${style}/>`;
       more = `<path d="M0 ${ry+band}a${mx} ${ry} 0 0 0 ${w} 0 M0 ${ry+band*2}a${mx} ${ry} 0 0 0 ${w} 0" fill="none" stroke="${border}"/>`;
-      if (!glyph) text = lines(label,mx,my+h*.12,w-15,Math.max(1,Math.floor(h*.55/14)));
+      if (!glyph) text = labelLines(label,mx,my+h*.12,w-15,Math.max(1,Math.floor(h*.55/14)));
       break;
     }
     case 'system':
@@ -356,7 +363,7 @@ function edgePoints(d,e,byId,frame) {
     orthogonal(portPoint(a,from),portPoint(b,to),from.side,to.side) : route(a,b,horizontal,e.kind);
 }
 const edgeLabel = (d,e) => e.label || (d.notation === 'epc' ? epcRoleKinds[e.kind] : '') || '';
-export function renderGraph(d, selected = null, linkFrom = null, transparent = false) {
+export function renderGraph(d, selected = null, linkFrom = null, transparent = false, fitLabels = false) {
   const byId = new Map(d.nodes.map(n => [n.id,n]));
   const idef = d.notation === 'idef0';
   const frame = idef ? idefFrame(d) : null;
@@ -364,7 +371,7 @@ export function renderGraph(d, selected = null, linkFrom = null, transparent = f
   const node = (n) => {
     if (connectedBoundaries.has(n.id)) return '';
     const drawing = n.type === 'activity' && idef ? {...n,code:idefPage(d) === 'A-0' ? '0' : n.code.split('.').at(-1)} : n;
-    return `<g class="node" data-node="${n.id}" data-type="${n.type}" transform="translate(${n.x} ${n.y})">${shape(drawing, n.id === selected || n.id === linkFrom)}${n.id === selected ? `<rect x="-4" y="-4" width="${n.w+8}" height="${n.h+8}" fill="none" stroke="#7788e8" stroke-dasharray="3 3" pointer-events="none"/>` : ''}</g>`;
+    return `<g class="node" data-node="${n.id}" data-type="${n.type}" transform="translate(${n.x} ${n.y})">${shape(drawing, n.id === selected || n.id === linkFrom,false,fitLabels)}${n.id === selected ? `<rect x="-4" y="-4" width="${n.w+8}" height="${n.h+8}" fill="none" stroke="#7788e8" stroke-dasharray="3 3" pointer-events="none"/>` : ''}</g>`;
   };
   const edge = (e) => {
     const points = edgePoints(d,e,byId,frame);
@@ -432,9 +439,9 @@ export function exportBounds(d) {
   }
   return {x,y,w:right-x,h:bottom-y};
 }
-export function toSVG(d,{background = 'white',width,height} = {}) {
+export function toSVG(d,{background = 'white',width,height,fitLabels = false} = {}) {
   const {x,y,w,h} = exportBounds(d), transparent = background === 'transparent';
   const outputWidth = width ?? Math.ceil(w), outputHeight = height ?? Math.ceil(h);
   if (![outputWidth,outputHeight].every(v => Number.isFinite(v) && v > 0)) throw new Error('Некорректный размер изображения.');
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${outputWidth}" height="${outputHeight}" viewBox="${x} ${y} ${w} ${h}"${transparent ? '' : ' style="background-color:#fff"'}><title>${escape(d.title)}</title>${transparent ? '' : `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="white"/>`}${renderGraph(d,null,null,transparent)}</svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${outputWidth}" height="${outputHeight}" viewBox="${x} ${y} ${w} ${h}"${transparent ? '' : ' style="background-color:#fff"'}><title>${escape(d.title)}</title>${transparent ? '' : `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="white"/>`}${renderGraph(d,null,null,transparent,fitLabels)}</svg>`;
 }
