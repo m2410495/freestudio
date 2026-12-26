@@ -1,0 +1,200 @@
+{
+  "report": {
+    "result": "Подготовленный ответ."
+  },
+  "id": "fixture-epc",
+  "notation": "epc",
+  "title": "Обработка обращения",
+  "code": "ОБ-02",
+  "nodes": [
+    {
+      "id": "received",
+      "type": "event",
+      "label": "Обращение получено",
+      "x": 318,
+      "y": 48,
+      "w": 164,
+      "h": 60,
+      "fill": "#f4b9ed",
+      "code": ""
+    },
+    {
+      "id": "register",
+      "type": "function",
+      "label": "Зарегистрировать обращение",
+      "x": 318,
+      "y": 150,
+      "w": 164,
+      "h": 60,
+      "fill": "#88fc7d",
+      "code": ""
+    },
+    {
+      "id": "operator",
+      "type": "role",
+      "label": "Специалист поддержки",
+      "x": 560,
+      "y": 150,
+      "w": 140,
+      "h": 62,
+      "fill": "#fffb8c",
+      "code": "",
+      "report": {
+        "subject": {
+          "nodeId": "sales",
+          "diagramId": "fixture-org"
+        }
+      }
+    },
+    {
+      "id": "form",
+      "type": "document",
+      "label": "Карточка обращения",
+      "x": 97,
+      "y": 150,
+      "w": 126,
+      "h": 62,
+      "fill": "#aebfd3",
+      "code": ""
+    },
+    {
+      "id": "registered",
+      "type": "event",
+      "label": "Обращение зарегистрировано",
+      "x": 318,
+      "y": 252,
+      "w": 164,
+      "h": 60,
+      "fill": "#f4b9ed",
+      "code": ""
+    },
+    {
+      "id": "resolve",
+      "type": "function",
+      "label": "Подготовить ответ",
+      "x": 318,
+      "y": 354,
+      "w": 164,
+      "h": 60,
+      "fill": "#88fc7d",
+      "code": ""
+    },
+    {
+      "id": "closed",
+      "type": "event",
+      "label": "Ответ отправлен",
+      "x": 318,
+      "y": 456,
+      "w": 164,
+      "h": 60,
+      "fill": "#f4b9ed",
+      "code": ""
+    },
+    {
+      "id": "split",
+      "type": "xor",
+      "label": "Вариант",
+      "x": 390,
+      "y": 435,
+      "w": 38,
+      "h": 38,
+      "fill": "#ececec",
+      "code": ""
+    },
+    {
+      "id": "pending",
+      "type": "event",
+      "label": "Нужны дополнительные сведения",
+      "x": 520,
+      "y": 485,
+      "w": 164,
+      "h": 60,
+      "fill": "#f4b9ed",
+      "code": ""
+    },
+    {
+      "id": "linked",
+      "type": "process",
+      "label": "Связанный процесс",
+      "x": 25,
+      "y": 460,
+      "w": 194,
+      "h": 130,
+      "fill": "#ffffff",
+      "code": "",
+      "processId": "fixture-bpmn"
+    }
+  ],
+  "edges": [
+    {
+      "id": "801fda98-d2e1-4106-8297-1c4993558081",
+      "from": "received",
+      "to": "register",
+      "kind": "sequence",
+      "label": ""
+    },
+    {
+      "id": "fe215f9b-6b76-405e-8bc0-12e69be3d880",
+      "from": "register",
+      "to": "registered",
+      "kind": "sequence",
+      "label": ""
+    },
+    {
+      "id": "7495f042-1eb6-4492-8f98-46f5af5fb8ed",
+      "from": "registered",
+      "to": "resolve",
+      "kind": "sequence",
+      "label": ""
+    },
+    {
+      "id": "2dd55ae0-78b3-4082-92c8-d43aaf2ab277",
+      "from": "resolve",
+      "to": "split",
+      "kind": "sequence",
+      "label": ""
+    },
+    {
+      "id": "82fdcf1b-aca4-497e-ba7d-5c1971c25bba",
+      "from": "operator",
+      "to": "register",
+      "kind": "performs",
+      "label": "выполняет"
+    },
+    {
+      "id": "5b9339ec-9a3f-474d-918f-d4d62bc896f1",
+      "from": "register",
+      "to": "form",
+      "kind": "association",
+      "label": ""
+    },
+    {
+      "id": "route1",
+      "from": "split",
+      "to": "closed",
+      "kind": "sequence",
+      "label": ""
+    },
+    {
+      "id": "route2",
+      "from": "split",
+      "to": "pending",
+      "kind": "sequence",
+      "label": ""
+    },
+    {
+      "id": "route3",
+      "from": "pending",
+      "to": "linked",
+      "kind": "sequence",
+      "label": ""
+    },
+    {
+      "id": "owner",
+      "from": "operator",
+      "to": "register",
+      "kind": "owns",
+      "label": ""
+    }
+  ]
+}

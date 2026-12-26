@@ -35,6 +35,9 @@ const files = {
   '/style.css': ['style.css','text/css'],
   '/mark.svg': ['mark.svg','image/svg+xml'],
   '/app.mjs': ['app.mjs','text/javascript'],
+  '/report-fields.mjs': ['report-fields.mjs','text/javascript'],
+  '/reports.mjs': ['reports.mjs','text/javascript'],
+  '/office-reports.mjs': ['office-reports.mjs','text/javascript'],
   '/model.mjs': ['model.mjs','text/javascript'],
   '/graphics.mjs': ['graphics.mjs','text/javascript'],
   '/json-editor.mjs': ['json-editor.mjs','text/javascript'],
@@ -67,6 +70,13 @@ function copyBranches(diagrams, folderId, preserveFolder) {
     diagram.id = ids.get(original.id);
     for (const node of diagram.nodes) {
       if (ids.has(node.processId)) node.processId = ids.get(node.processId);
+    }
+    for (const item of [diagram,...diagram.nodes,...diagram.edges]) {
+      const report = item.report;
+      if (!report) continue;
+      for (const ref of [report.subject,report.document,report.manager,...(report.assignments ?? []).flatMap(a => [a.subject,a.object])]) {
+        if (ids.has(ref?.diagramId)) ref.diagramId = ids.get(ref.diagramId);
+      }
     }
     if (diagram.parent && ids.has(diagram.parent.diagramId)) {
       const {diagramId,nodeId,code} = diagram.parent;
@@ -238,7 +248,7 @@ createServer(async (request, response) => {
           newProcess = validateDiagram(body.newProcess);
           if (newProcess.parent ||
               !diagram.nodes.some(node => isProcessNode(node.type) && node.processId === newProcess.id)) {
-            throw new Error('Свяжите новый процесс с деятельностью EPC или функцией VAD.');
+            throw new Error('Свяжите новый процесс с деятельностью EPC, подпроцессом BPMN или функцией VAD.');
           }
         }
       } catch (error) { return json(response,400,{error:error.message}); }

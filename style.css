@@ -275,3 +275,14 @@ dialog::backdrop { background: #1b254d57 }
   #theme svg { width: 14px; height: 14px }
   #import-global { font-size: 0; gap: 0 }
 }
+
+#report-export [hidden] { display: none; }
+.report-assignments {
+  border: 1px solid var(--line);
+  padding: 12px;
+  margin: 0 0 12px;
+}
+.report-assignment {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}

@@ -1,0 +1,231 @@
+{
+  "report": {
+    "result": "Проверенная и согласованная заявка.",
+    "assignments": [
+      {
+        "subject": {
+          "nodeId": "commercial",
+          "diagramId": "fixture-org"
+        },
+        "kind": "owns"
+      }
+    ]
+  },
+  "id": "fixture-bpmn",
+  "notation": "bpmn",
+  "title": "Согласование заявки",
+  "code": "З-01",
+  "nodes": [
+    {
+      "id": "lane1",
+      "type": "lane",
+      "label": "Инициатор",
+      "x": 52,
+      "y": 80,
+      "w": 696,
+      "h": 154,
+      "fill": "#fdfdff",
+      "code": "",
+      "report": {
+        "subject": {
+          "nodeId": "sales",
+          "diagramId": "fixture-org"
+        }
+      }
+    },
+    {
+      "id": "lane2",
+      "type": "lane",
+      "label": "Согласующий",
+      "x": 52,
+      "y": 234,
+      "w": 696,
+      "h": 154,
+      "fill": "#fdfdff",
+      "code": ""
+    },
+    {
+      "id": "start",
+      "type": "start",
+      "label": "Старт",
+      "x": 112,
+      "y": 122,
+      "w": 36,
+      "h": 36,
+      "fill": "#a0fb6d",
+      "code": ""
+    },
+    {
+      "id": "draft",
+      "type": "task",
+      "label": "Создать заявку",
+      "x": 190,
+      "y": 107,
+      "w": 144,
+      "h": 66,
+      "fill": "#e8eef7",
+      "code": "",
+      "report": {
+        "laneId": "lane1",
+        "deadline": "В течение одного рабочего дня"
+      }
+    },
+    {
+      "id": "review",
+      "type": "task",
+      "label": "Проверить комплектность регистрационных документов и согласовать условия исполнения входящей заявки",
+      "x": 352,
+      "y": 274,
+      "w": 144,
+      "h": 66,
+      "fill": "#e8eef7",
+      "code": "",
+      "report": {
+        "laneId": "lane2",
+        "assignments": [
+          {
+            "subject": {
+              "nodeId": "sales",
+              "diagramId": "fixture-org"
+            },
+            "kind": "approves"
+          },
+          {
+            "subject": {
+              "nodeId": "sales",
+              "diagramId": "fixture-org"
+            },
+            "kind": "consults"
+          }
+        ]
+      }
+    },
+    {
+      "id": "decision",
+      "type": "exclusive",
+      "label": "Одобрено?",
+      "x": 539,
+      "y": 281,
+      "w": 52,
+      "h": 52,
+      "fill": "#fff890",
+      "code": ""
+    },
+    {
+      "id": "end",
+      "type": "end",
+      "label": "Готово",
+      "x": 664,
+      "y": 289,
+      "w": 36,
+      "h": 36,
+      "fill": "#ff866e",
+      "code": ""
+    },
+    {
+      "id": "revise",
+      "type": "subprocess",
+      "label": "Доработать",
+      "x": 512,
+      "y": 107,
+      "w": 144,
+      "h": 66,
+      "fill": "#e8eef7",
+      "code": "",
+      "processId": "fixture-epc"
+    },
+    {
+      "id": "card",
+      "type": "data",
+      "label": "Карточка заявки",
+      "x": 443,
+      "y": 435,
+      "w": 42,
+      "h": 52,
+      "fill": "#aebfd3",
+      "code": ""
+    },
+    {
+      "id": "other-card",
+      "type": "data",
+      "label": "Карточка заявки",
+      "x": 640,
+      "y": 435,
+      "w": 42,
+      "h": 52,
+      "fill": "#aebfd3",
+      "code": ""
+    }
+  ],
+  "edges": [
+    {
+      "id": "3524f7c2-af42-40f1-a75a-f2c34fad3392",
+      "from": "start",
+      "to": "draft",
+      "kind": "sequence",
+      "label": ""
+    },
+    {
+      "id": "2df13717-c57e-4859-9071-3019a54713e7",
+      "from": "draft",
+      "to": "review",
+      "kind": "sequence",
+      "label": ""
+    },
+    {
+      "id": "18bc9528-4bca-4de7-a3d9-be19551b2ef0",
+      "from": "review",
+      "to": "decision",
+      "kind": "sequence",
+      "label": ""
+    },
+    {
+      "id": "f4a43da3-54f7-4aed-b7f1-b7391a82895f",
+      "from": "decision",
+      "to": "end",
+      "kind": "sequence",
+      "label": "Да"
+    },
+    {
+      "id": "155be323-7e0b-4e62-b034-05ca8d9949dc",
+      "from": "decision",
+      "to": "revise",
+      "kind": "sequence",
+      "label": "Нет"
+    },
+    {
+      "id": "8d3aa335-e08d-4d4e-aab0-6419747cad00",
+      "from": "revise",
+      "to": "review",
+      "kind": "sequence",
+      "label": ""
+    },
+    {
+      "id": "created",
+      "from": "draft",
+      "to": "card",
+      "kind": "association",
+      "label": "Черновик",
+      "report": {
+        "operation": "Создание"
+      }
+    },
+    {
+      "id": "checked",
+      "from": "card",
+      "to": "review",
+      "kind": "association",
+      "label": "На проверке"
+    },
+    {
+      "id": "approved",
+      "from": "review",
+      "to": "other-card",
+      "kind": "association",
+      "label": "Согласована",
+      "report": {
+        "operation": "Утверждение"
+      }
+    }
+  ]
+}

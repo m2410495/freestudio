@@ -12,7 +12,7 @@ const tools = [
       revision:{type:'integer',minimum:0},
       diagram:{type:'object',properties:{
         notation:{enum:Object.keys(types)},
-        title:{type:'string'},nodes:{type:'array',items:{type:'object'}},edges:{type:'array',items:{type:'object'}},
+        report:{type:'object',description:'Optional report metadata. See docs/json.md for supported fields and reference format.'},title:{type:'string'},nodes:{type:'array',items:{type:'object'}},edges:{type:'array',items:{type:'object'}},
       },required:['notation','title','nodes','edges']},
     },required:['diagram','revision'],additionalProperties:false,
   }},

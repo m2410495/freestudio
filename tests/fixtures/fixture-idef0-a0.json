@@ -1,0 +1,91 @@
+{
+  "id": "fixture-idef0-a0",
+  "notation": "idef0",
+  "title": "Обработать заказ",
+  "parent": {
+    "diagramId": "fixture-idef0",
+    "nodeId": "action",
+    "code": "0"
+  },
+  "nodes": [
+    {
+      "id": "check",
+      "type": "activity",
+      "label": "Проверить заказ",
+      "x": 295,
+      "y": 245,
+      "w": 164,
+      "h": 85,
+      "fill": "#e8eef7",
+      "code": "1"
+    }
+  ],
+  "edges": [
+    {
+      "id": "b0537e45-330b-4b0b-908d-7bdc54167a10",
+      "from": null,
+      "to": "check",
+      "kind": "input",
+      "label": "Заявка клиента",
+      "fromFree": {
+        "frame": "left",
+        "t": 0.5
+      },
+      "report": {
+        "document": {
+          "nodeId": "input",
+          "diagramId": "fixture-idef0"
+        },
+        "external": "Клиент"
+      }
+    },
+    {
+      "id": "4a534d35-f9c6-4681-9fa3-fed56e80d139",
+      "from": null,
+      "to": null,
+      "kind": "output",
+      "label": "Подтверждённый заказ",
+      "fromFree": {
+        "x": 703.8894700000001,
+        "y": 286.57275,
+        "side": "right"
+      },
+      "toFree": {
+        "frame": "right",
+        "t": 0.5
+      }
+    },
+    {
+      "id": "4a68e913-aa9e-4a8f-ad06-7bbe86e1550e",
+      "from": null,
+      "to": null,
+      "kind": "control",
+      "label": "Регламент обработки",
+      "fromFree": {
+        "frame": "top",
+        "t": 0.5
+      },
+      "toFree": {
+        "x": 416.54147,
+        "y": 111.2102,
+        "side": "top"
+      }
+    },
+    {
+      "id": "e6d3c35b-e749-4568-b5d5-9aeacfada02a",
+      "from": null,
+      "to": null,
+      "kind": "mechanism",
+      "label": "Менеджер",
+      "fromFree": {
+        "frame": "bottom",
+        "t": 0.5
+      },
+      "toFree": {
+        "x": 416.54147,
+        "y": 461.9353,
+        "side": "bottom"
+      }
+    }
+  ]
+}
