@@ -65,6 +65,7 @@ export function portStops(node,side) {
 }
 export const permitsSize = v => Number.isFinite(v) && v >= 20 && v <= 4000;
 export const idefSheet = {x:9.19347,y:11.2102,w:814.696,h:567.733,footer:17.0079};
+export const idefFrameSizeLimit = 220000;
 export const idefKind = { left: 'input', top: 'control', bottom: 'mechanism' };
 export const idefSide = { input: 'left', control: 'top', mechanism: 'bottom', output: 'right' };
 const idefBaseCode = d => d.parent?.code ?? d.rootCode;
@@ -226,11 +227,15 @@ export function validateDiagram(value, legacy = false) {
   const folderId = !parent ? value.folderId ?? null : null;
   check(folderId === null || key(folderId), 'Некорректный ID папки.', 'folderId');
   const frameOrigin = value.notation === 'idef0' ? value.frameOrigin : undefined;
+  const frameSize = value.notation === 'idef0' ? value.frameSize : undefined;
   const rootCode = value.notation === 'idef0' && !parent ? value.rootCode : undefined;
   if (rootCode !== undefined) check(hierarchyCode(rootCode), 'Некорректный код листа IDEF0.', 'rootCode');
   const base = parent?.code ?? rootCode;
   const oldOrg = legacy && value.notation === 'org' && value.nodes.some(n => ['manager','group'].includes(n?.type));
   if (frameOrigin) check([frameOrigin.x,frameOrigin.y].every(v => Number.isFinite(v) && Math.abs(v) <= 100000), 'Некорректная позиция рамки.', 'frameOrigin');
+  if (frameSize !== undefined) check(frameSize && typeof frameSize === 'object' && !Array.isArray(frameSize) &&
+    ['w','h'].every(k => Number.isFinite(frameSize[k]) && frameSize[k] >= idefSheet[k] && frameSize[k] <= idefFrameSizeLimit),
+    'Размер рамки должен быть не меньше стандартного листа и не больше 220000.', 'frameSize');
   if (parent) check(key(parent.diagramId) && parent.diagramId !== value.id && key(parent.nodeId) &&
     hierarchyCode(parent.code), 'Некорректная ссылка на родительский блок.', 'parent');
   const usedCodes = new Set();
@@ -348,6 +353,7 @@ export function validateDiagram(value, legacy = false) {
   return { ...report, ...simulation, ...(value.objectId?{objectId:value.objectId}:{}), id: value.id, notation: value.notation, title: value.title, ...(diagramCode ? {code:diagramCode} : {}),
     ...(folderId ? {folderId} : {}),
     ...(frameOrigin ? {frameOrigin:{x:frameOrigin.x,y:frameOrigin.y}} : {}),
+    ...(frameSize ? {frameSize:{w:frameSize.w,h:frameSize.h}} : {}),
     ...(rootCode !== undefined ? {rootCode} : {}),
     ...(parent ? {parent:{diagramId:parent.diagramId,nodeId:parent.nodeId,code:parent.code}} : {}), nodes, edges };
 }

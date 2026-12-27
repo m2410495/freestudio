@@ -414,13 +414,20 @@ const extraDefs = `<defs>
 function idefFrame(d) {
   const {w,h,footer} = idefSheet;
   const base = d.frameOrigin ?? idefSheet;
-  const boxes = d.nodes.filter(n => n.type !== 'boundary').slice();
-  for (const edge of d.edges) for (const end of [edge.fromFree,edge.toFree]) {
-    if (end && !end.frame) boxes.push({x:end.x,y:end.y,w:0,h:0});
+  const connected = new Set(d.edges.flatMap(e => [e.from,e.to]));
+  const boxes = d.nodes.filter(n => n.type !== 'boundary' || !connected.has(n.id)).slice();
+  for (const edge of d.edges) {
+    for (const end of [edge.fromFree,edge.toFree]) if (end && !end.frame) boxes.push({x:end.x,y:end.y,w:0,h:0});
+    for (const point of edge.waypoints??[]) boxes.push({x:point.x,y:point.y,w:0,h:0});
   }
   const x = Math.min(base.x,...boxes.map(n => n.x-24)), y = Math.min(base.y,...boxes.map(n => n.y-24));
+  // An explicit size is a minimum flat rectangle, independent of automatic proportional growth.
+  // Keep the footer at its normal readable size; the longer title cell takes up spare width.
+  if(d.frameSize) return {x,y,
+    w:Math.max(w,base.x+d.frameSize.w-x,...boxes.map(n=>n.x+n.w+24-x)),
+    h:Math.max(h,base.y+d.frameSize.h-y,...boxes.map(n=>n.y+n.h+footer+24-y)),footer};
   const scale = Math.max(1,(base.x+w-x)/w,(base.y+h-y)/h,
-    ...boxes.map(n => Math.max((n.x+n.w+24-x)/w,(n.y+n.h+footer+24-y)/h)));
+    ...boxes.map(n => Math.max((n.x+n.w+24-x)/w,(n.y+n.h+24-y)/(h-footer))));
   return {x,y,w:w*scale,h:h*scale,footer:footer*scale};
 }
 export function framePoint(f,side,t) {
@@ -428,8 +435,8 @@ export function framePoint(f,side,t) {
     top:[f.x+f.w*t,f.y],bottom:[f.x+f.w*t,f.y+f.h-f.footer]}[side];
 }
 function sheet(d,f,transparent = false) {
-  const {x,y,w,h,footer} = f, foot = y+h-footer, scale = w/idefSheet.w;
-  const node = 125.507*scale, title = 615.488*scale, textY = foot+footer*.71;
+  const {x,y,w,h,footer} = f, foot = y+h-footer, scale = footer/idefSheet.footer;
+  const node = 125.507*scale, title = w-(idefSheet.w-615.488)*scale, textY = foot+footer*.71;
   return `<g font-family="Calibri, Arial, sans-serif" font-size="${12*scale}" fill="#0e4a65">
     <rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${transparent ? 'none' : '#fff'}" stroke="#0e4a65" stroke-width=".5"/>
     <path data-frame-handle="true" d="M${x} ${foot}h${w}v${footer}h-${w}Z" fill="#e8eef7" stroke="#0e4a65" stroke-width=".5"/>

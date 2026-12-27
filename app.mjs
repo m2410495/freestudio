@@ -1,4 +1,4 @@
-import { types, edgeKinds, epcRoleKinds, makeNode, example, uid, validateDiagram, diagramDocument, diagramStatistics, idefPage, idefKind, idefSide, portSides, portStops, oppositeSide, idefSheet, nextIdefCode, decomposeDiagram, collectBranches, maxWaypoints, waypointLimit, processCode, processCaption, isProcessNode, vadInset } from './model.mjs';
+import { types, edgeKinds, epcRoleKinds, makeNode, example, uid, validateDiagram, diagramDocument, diagramStatistics, idefPage, idefKind, idefSide, portSides, portStops, oppositeSide, idefSheet, idefFrameSizeLimit, nextIdefCode, decomposeDiagram, collectBranches, maxWaypoints, waypointLimit, processCode, processCaption, isProcessNode, vadInset } from './model.mjs';
 import { icon, shape, setLocalBpmnMarkers, escape as esc, renderGraph, bounds, exportBounds, toSVG, portPoint, orthogonal, linePath, roundedPath, idefGeometry, framePoint, orgGeometry, moveOrgSegment } from './graphics.mjs';
 import { inspectSource, describeDiagnostic, sourceDiagnostic } from './json-editor.mjs';
 
@@ -31,6 +31,7 @@ let folders = [], refreshVersion = 0,catalogObjects=[];
 let validationMarks={diagramId:null,issues:[]};
 const librarySelection = new Set();
 let multiSelect = false, rangeStart, diagramClipboard, pasteFolder = '', libraryBusy = false;
+let selectedImportFolder = null, importBusy = false;
 const collapsed = new Set(JSON.parse(localStorage.getItem('freestudio-collapsed') ?? '[]'));
 let tool = 'select', mode = 'visual', grid = true, snap = true, magnets = true, moveOrgChildren = true;
 let hover, pointer, guides = [], spacePan = false, previousTap;
@@ -276,12 +277,13 @@ function renderList() {
       ${collapsed.has(key) ? '' : children.map(child => tree(child,depth+1,branch)).join('')}`;
   };
   const roots = diagrams.filter(d => !d.parent || !documents.has(d.parent.diagramId));
+  const selectedFolder = importDestination();
   $('diagrams').innerHTML = folders.map(f => {
     const key = 'folder-'+f.id;
-    return `<button type="button" class="folder-row" data-folder="${f.id}" data-toggle="${key}" aria-expanded="${!collapsed.has(key)}">
+    return `<button type="button" class="folder-row ${selectedFolder === f.id ? 'folder-selected' : ''}" data-folder="${f.id}" data-toggle="${key}" aria-current="${selectedFolder === f.id}" aria-expanded="${!collapsed.has(key)}" title="Выбрать папку или перетащить в неё диаграмму / JSON">
       ${icon('chevron')}${icon('folder')}<span>${esc(f.title)}</span></button>
       ${collapsed.has(key) ? '' : roots.filter(d => d.folderId === f.id).map(d => tree(d,1)).join('')}`;
-  }).join('') + (folders.length ? '<div class="root-drop" data-folder="">Без папки</div>' : '') +
+  }).join('') + `<button type="button" class="root-drop ${selectedFolder === '' ? 'folder-selected' : ''}" data-folder="" aria-current="${selectedFolder === ''}" title="Выбрать корень или перетащить в него диаграмму / JSON">Без папки</button>` +
     roots.filter(d => !folderIds.has(d.folderId)).map(d => tree(d,0)).join('');
 }
 function renderLibraryTools() {
@@ -506,6 +508,15 @@ function closestBoundaryHost(d,node){
   return hits[0]?.[0]?.id;
 }
 
+// The fields and grip work with the visible rectangle. Convert to the minimum size
+// measured from frameOrigin, since automatic content padding can extend left/up.
+function setIdefFrameSize(d,w,h,frame=bounds(d)) {
+  const base=d.frameOrigin??idefSheet;
+  d.frameSize={
+    w:clamp(w+frame.x-base.x,idefSheet.w,idefFrameSizeLimit),
+    h:clamp(h+frame.y-base.y,idefSheet.h,idefFrameSizeLimit)
+  };
+}
 function renderInspector() {
   const d = active();
   if (!d) return;
@@ -554,6 +565,14 @@ function renderInspector() {
       `<label class="switch">Привязка к сетке<input type="checkbox" data-display="snap" ${snap ? 'checked' : ''}></label>` +
       `<label class="switch">Магниты к фигурам<input type="checkbox" data-display="magnets" ${magnets ? 'checked' : ''}></label>` +
       (org ? `<label class="switch">Двигать дочерние блоки<input type="checkbox" data-display="org-children" ${moveOrgChildren ? 'checked' : ''}></label>` : '');
+    if (idef) {
+      const frame=bounds(d);
+      content+='<div class="property-group">Размер рамки IDEF0</div><div class="fields-grid">'+
+        field('frameWidth','Ширина',Math.round(frame.w*1000)/1000,'number','min="814.696" max="220000" step="any"')+
+        field('frameHeight','Высота',Math.round(frame.h*1000)/1000,'number','min="567.733" max="220000" step="any"')+'</div>'+
+        '<p class="inspector-hint">Увеличьте лист вручную или потяните маркер в правом нижнем углу рамки. Если элементы не помещаются, лист автоматически расширяется.</p>'+
+        (d.frameSize?'<button type="button" class="button subtle" data-action="reset-frame">Автоматический размер</button>':'');
+    }
     if (folders.length && !d.parent) {
       content += '<div class="property-group">Размещение</div>' +
         `<label class="field"><span>Папка</span><select data-field="folderId"><option value="">Без папки</option>${folders.map(f => `<option value="${f.id}" ${d.folderId === f.id ? 'selected' : ''}>${esc(f.title)}</option>`).join('')}</select></label>`;
@@ -611,6 +630,9 @@ function action(a) {
     const edge = active().edges.find(e => e.id === selected);
     if (edge?.labelOffset) mutate(() => { delete edge.labelOffset; });
   }
+  if (a === 'reset-frame' && active().notation==='idef0' && active().frameSize) {
+    mutate(d=>{delete d.frameSize;});fit();
+  }
   if (a === 'reset-route') {
     const edge = active().edges.find(e => e.id === selected);
     if (edge?.waypoints) mutate(() => { delete edge.waypoints; });
@@ -655,6 +677,10 @@ $('inspector').addEventListener('change', e => {
       ((key === 'title' || input.required) && !input.value.trim())) {
     if (input.required) toast('У стрелки IDEF0 должна быть подпись.');
     renderInspector(); return;
+  }
+  if (['frameWidth','frameHeight'].includes(key)&&active().notation==='idef0'){
+    mutate(d=>{const frame=bounds(d);setIdefFrameSize(d,key==='frameWidth'?Number(input.value):frame.w,key==='frameHeight'?Number(input.value):frame.h,frame);});
+    fit();return;
   }
   mutate(d => {
     const target = ['title','folderId'].includes(key) || (key === 'code' && !selected) ? d : [...d.nodes,...d.edges].find(item => item.id === selected);
@@ -863,6 +889,10 @@ function canvasOverlay() {
     if (hover.ready) html += dot(hover.xy,5,origin ? '#4355d4' : '#fff');
   }
   let handles = '';
+  if(idef&&tool==='select'&&!selected&&!drag?.sheet){
+    const f=bounds(active()),r=5/view.s,x=f.x+f.w,y=f.y+f.h;
+    handles+=`<g data-frame-resize="se" style="cursor:nwse-resize" aria-label="Изменить размер рамки"><title>Изменить размер рамки IDEF0</title><rect x="${x-2*r}" y="${y-2*r}" width="${4*r}" height="${4*r}" fill="transparent"/><rect x="${x-r}" y="${y-r}" width="${2*r}" height="${2*r}" fill="#fff" stroke="#4355d4" vector-effect="non-scaling-stroke" pointer-events="none"/></g>`;
+  }
   const node = active().nodes.find(n => n.id === selected);
   if (node && tool === 'select' && !drag?.node && !drag?.sheet && !drag?.resize) {
     const radius = 4/view.s;
@@ -996,6 +1026,7 @@ canvas.addEventListener('pointerdown', e => {
   const edge = e.target.closest('[data-edge]')?.dataset.edge;
   const end = e.target.closest('[data-end]')?.dataset.end;
   const corner = e.target.closest('[data-resize]')?.dataset.resize;
+  const frameResize = e.target.closest('[data-frame-resize]');
   const edgeLabel = e.target.closest('[data-edge-label]');
   const segment = e.target.closest('[data-segment]');
   if (tool === 'pan' || spacePan || e.button === 1) {
@@ -1021,6 +1052,9 @@ canvas.addEventListener('pointerdown', e => {
     const geometry = active().notation === 'idef0' ? idefGeometry(active(),connection) : orgGeometry(active(),connection);
     drag = {p,segment:Number(segment.dataset.segment),axis:segment.dataset.axis,geometry,connection,
       originalWaypoints:connection.waypoints,previous:clone(active())};
+  } else if (frameResize && active().notation==='idef0') {
+    selected=null;
+    drag={p,frameResize:true,frame:bounds(active()),previous:clone(active())};
   } else if (corner) {
     const node = active().nodes.find(n => n.id === selected);
     drag = {p,resize:true,node,corner,box:{x:node.x,y:node.y,w:node.w,h:node.h},previous:clone(active())};
@@ -1082,6 +1116,9 @@ canvas.addEventListener('pointermove', e => {
         connection.waypoints = points.slice(1,-1).map(([x,y]) => ({x,y}));
       }
     }
+  } else if (drag.frameResize) {
+    const f=drag.frame,delta=v=>e.altKey?Math.round(v):align(v);
+    setIdefFrameSize(active(),f.w+delta(dx/view.s),f.h+delta(dy/view.s),f);
   } else if (drag.resize) {
     resizeShape(drag.node,resizeBox(drag,p,e.altKey));
   } else if (drag.label) {
@@ -1115,7 +1152,7 @@ canvas.addEventListener('pointerup', e => {
     hover = pointer = null;
     if (target) retarget(ended,target);
     renderScene();
-  } else if ((ended?.node || ended?.sheet || ended?.label || ended?.connection) && ended.moved) {
+  } else if ((ended?.node || ended?.sheet || ended?.label || ended?.connection || ended?.frameResize) && ended.moved) {
     if(ended.node?.type==='boundaryEvent'&&!ended.node.attachedTo){const host=closestBoundaryHost(active(),ended.node);if(host)attachBoundaryEvent(active(),ended.node,host);}
     if (active().notation === 'org' && ended.connection?.waypoints && ended.connection.waypoints !== ended.originalWaypoints) {
       ended.connection.fromPort ??= ended.geometry.from;
@@ -1546,22 +1583,46 @@ $('new-folder').onclick = () => {
       const folder = await request('/api/folders',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({title})});
       refreshVersion++;
       if (!folders.some(item => item.id === folder.id)) folders.push(folder);
+      selectedImportFolder = folder.id;
       dialog.close(); renderList(); renderInspector();
     } catch (error) { toast(error.message); submit.disabled = false; }
   };
 };
 const diagramNav = $('diagrams');
 const diagramMime = 'application/freestudio-diagram';
+const hasFiles = e => Array.from(e.dataTransfer?.types ?? []).includes('Files');
+function importDestination() {
+  const folderId = selectedImportFolder ?? selectTargetFolder(activeId);
+  return folders.some(f => f.id === folderId) ? folderId : '';
+}
+function setImportDestination(folderId) {
+  selectedImportFolder = folderId;
+  for (const row of diagramNav.querySelectorAll('[data-folder]')) {
+    const current = row.dataset.folder === folderId;
+    row.classList.toggle('folder-selected',current);
+    row.setAttribute('aria-current',String(current));
+  }
+}
+function expandDestination(folderId) {
+  if (folderId) collapsed.delete('folder-'+folderId);
+  localStorage.setItem('freestudio-collapsed',JSON.stringify([...collapsed]));
+}
+diagramNav.addEventListener('click', e => {
+  const folder = e.target.closest('[data-folder]'), row = e.target.closest('[data-diagram]');
+  if (folder) setImportDestination(folder.dataset.folder);
+  else if (row && !multiSelect && !e.ctrlKey && !e.metaKey && !e.shiftKey && !sourceDirty()) setImportDestination(selectTargetFolder(row.dataset.diagram));
+});
 diagramNav.addEventListener('dragstart', e => {
   const row = e.target.closest('[data-diagram]');
-  if (!row?.draggable || (row.dataset.diagram === activeId && sourceDirty())) { e.preventDefault(); return; }
+  if (!row?.draggable || sourceDirty() || libraryBusy || importBusy) { e.preventDefault(); return; }
   e.dataTransfer.setData(diagramMime,row.dataset.diagram);
   e.dataTransfer.effectAllowed = 'move';
 });
 diagramNav.addEventListener('dragover', e => {
   const target = e.target.closest('[data-folder]');
-  if (!target || !e.dataTransfer.types.includes(diagramMime)) return;
-  e.preventDefault(); e.dataTransfer.dropEffect = 'move';
+  const files = hasFiles(e), diagram = Array.from(e.dataTransfer.types).includes(diagramMime);
+  if (!target || (!files && !diagram)) return;
+  e.preventDefault(); e.dataTransfer.dropEffect = files ? 'copy' : 'move';
   diagramNav.querySelector('.drop-hover')?.classList.remove('drop-hover');
   target.classList.add('drop-hover');
 });
@@ -1571,20 +1632,38 @@ diagramNav.addEventListener('dragleave', e => {
 });
 diagramNav.addEventListener('dragend', () => diagramNav.querySelector('.drop-hover')?.classList.remove('drop-hover'));
 diagramNav.addEventListener('drop', e => {
+  diagramNav.querySelector('.drop-hover')?.classList.remove('drop-hover');
   const target = e.target.closest('[data-folder]');
-  const d = documents.get(e.dataTransfer.getData(diagramMime))?.diagram;
-  if (!target || !d || d.parent) return;
-  e.preventDefault();
+  if (!target) return;
   const folderId = target.dataset.folder;
-  if (folderId) {
-    d.folderId = folderId;
-    collapsed.delete('folder-'+folderId);
-    localStorage.setItem('freestudio-collapsed',JSON.stringify([...collapsed]));
-  } else delete d.folderId;
-  persist(d);
-  if (activeId === d.id) render();
-  else renderList();
+  if (hasFiles(e)) {
+    e.preventDefault(); e.stopPropagation();
+    void importFiles([...e.dataTransfer.files],folderId);
+    return;
+  }
+  const d = documents.get(e.dataTransfer.getData(diagramMime))?.diagram;
+  if (!d || d.parent) return;
+  e.preventDefault(); e.stopPropagation();
+  void moveDiagramToFolder(d.id,folderId);
 });
+async function moveDiagramToFolder(id,folderId) {
+  const d = documents.get(id)?.diagram;
+  if (!d || d.parent || libraryBusy || importBusy) return;
+  if (sourceDirty()) { toast('Сначала примените изменения JSON.'); return; }
+  if ((d.folderId ?? '') === folderId) { setImportDestination(folderId); return; }
+  libraryBusy = true; renderLibraryTools();
+  try {
+    const branch = await settledBranches([id]);
+    if (branch.some(x => pending.has(x.id) || writing.has(x.id) || failures.has(x.id))) throw Error('Сначала сохраните диаграмму.');
+    const {rows} = await libraryBatch({action:'paste-cut',ids:[id],revisions:revisionsOf(branch),folderId:folderId || null});
+    refreshVersion++;
+    for (const row of rows) documents.set(row.diagram.id,row);
+    selectedImportFolder = folderId; expandDestination(folderId);
+    if (activeId === id) { undo = []; redo = []; render(); } else renderList();
+    toast('Диаграмма перемещена.');
+  } catch (error) { toast(error.message); void refresh().catch(()=>{}); }
+  finally { libraryBusy = false; renderLibraryTools(); }
+}
 function download(body, name, mime) {
   const url = URL.createObjectURL(body instanceof Blob ? body : new Blob([body], {type:mime}));
   const a = document.createElement('a');
@@ -1859,25 +1938,124 @@ $('mcp-open').onclick = async () => {
 $('help').onclick = () => {
   modal('Работа со схемами',
     '<ul><li>Перетащите фигуру из палитры. Розовые линии показывают выравнивание. Alt отключает привязки при переносе.</li><li>Нажмите L и протяните связь между фиксированными точками контура.</li><li>В оргструктуре и IDEF0 выделите связь и перетащите отрезок между углами. Концы останутся на блоках или на рамке.</li><li>В IDEF0 тяните стрелку от любой стороны блока или от края рамки. Правая сторона блока — выход, левая — вход, верхняя — управление, нижняя — механизм. Введите подпись.</li><li>Выберите стрелку IDEF0 и перетащите любой конец. Двойной щелчок по блоку открывает декомпозицию со свободными стрелками у рамки.</li><li>V — выбор, H или пробел — рука, F — вписать, G — сетка, +/− — масштаб, 0 — 100%, Delete — удалить.</li><li>Стрелки сдвигают фигуру на 1, с Shift — на 10. Ctrl+Z — отменить, Ctrl+Shift+Z — повторить.</li></ul><div class="dialog-actions"><button type="button" class="button" id="import-json">Импорт JSON</button></div>');
-  $('import-json').onclick = () => $('import-file').click();
+  $('import-json').onclick = openImportDialog;
 };
-$('import-global').onclick = () => $('import-file').click();
-$('import-file').onchange = async e => {
-  const file = e.target.files[0];
-  e.target.value = '';
-  if (!file) return;
+$('import-global').onclick = openImportDialog;
+function openImportDialog() {
+  if (importBusy || libraryBusy) return;
   if (sourceDirty()) { toast('Сначала примените изменения JSON.'); return; }
-  try {
-    if (file.size > 2000000) throw new Error('Файл слишком большой.');
-    const {diagram:d,error} = inspectSource(await file.text(),uid(),{importing:true});
-    if (error) throw new Error(describeDiagnostic(error));
-    documents.set(d.id,{diagram:d,revision:0});
-    persist(d);
-    if (dialog.open) dialog.close();
-    choose(d.id);
-    resolveImportedProcesses(d.id);
-  } catch (error) { toast(error.message); }
+  const destination = importDestination();
+  modal('Импорт JSON',`<label class="field"><span>Импортировать в папку</span><select id="import-folder">
+    <option value="">Без папки</option>${folders.map(f=>`<option value="${f.id}" ${f.id===destination?'selected':''}>${esc(f.title)}</option>`).join('')}</select></label>
+    <p>Выберите один или несколько файлов JSON. Они будут добавлены как новые диаграммы. Для замены открытой диаграммы перетащите один JSON на редактор.</p>
+    <div id="import-error" class="source-error" role="status" hidden></div>
+    <div class="dialog-actions"><button type="button" class="button" id="cancel-import">Отмена</button><button type="button" class="button primary" id="choose-import-files">Выбрать файлы</button></div>`);
+  $('cancel-import').onclick = () => dialog.close();
+  $('choose-import-files').onclick = () => $('import-file').click();
+}
+function lockImportDialog(locked) {
+  const ids = ['choose-import-files','cancel-import','import-folder','confirm-replace','cancel-replace','close-modal'];
+  for (const id of ids) if ($(id)) $(id).disabled = locked;
+  if (locked) dialog.addEventListener('cancel',preventImportCancel);
+  else dialog.removeEventListener('cancel',preventImportCancel);
+}
+function preventImportCancel(e) { e.preventDefault(); }
+async function readImport(file,id) {
+  if (!/\.json$/i.test(file.name)) throw Error(file.name+': выберите файл JSON.');
+  if (file.size > 2000000) throw Error(file.name+': файл слишком большой.');
+  const {diagram,error} = inspectSource((await file.text()).replace(/^\uFEFF/,''),id,{importing:true});
+  if (error) throw Error(file.name+': '+describeDiagnostic(error));
+  return diagram;
+}
+$('import-file').onchange = e => {
+  const files = [...e.target.files];
+  e.target.value = '';
+  if (files.length) void importFiles(files,$('import-folder')?.value ?? importDestination());
 };
+async function importFiles(files,folderId) {
+  if (!files.length || importBusy || libraryBusy) return;
+  if (sourceDirty()) { toast('Сначала примените изменения JSON.'); return; }
+  const inDialog = dialog.open && !!$('import-folder');
+  if (dialog.open && !inDialog) return;
+  importBusy = true;
+  if (inDialog) lockImportDialog(true);
+  try {
+    if (files.length > 1000) throw Error('Можно импортировать не более 1000 файлов за один раз.');
+    const diagrams = [];
+    // Validate every file before starting the atomic batch request.
+    for (const file of files) diagrams.push(await readImport(file,uid()));
+    if (sourceDirty()) throw Error('Сначала примените изменения JSON.');
+    const payload = {action:'import',diagrams,folderId:folderId || null};
+    if (new TextEncoder().encode(JSON.stringify(payload)).length > 2000000) throw Error('Общий размер файлов превышает лимит 2 МБ. Разделите импорт на несколько групп.');
+    const {rows} = await libraryBatch(payload);
+    refreshVersion++;
+    for (const row of rows) documents.set(row.diagram.id,row);
+    selectedImportFolder = folderId; expandDestination(folderId);
+    if (inDialog && dialog.open) dialog.close();
+    clearLibrarySelection();
+    choose(rows[0].diagram.id);
+    toast('Импортировано диаграмм: '+rows.length);
+    if (rows.length === 1 && activeId === rows[0].diagram.id) resolveImportedProcesses(activeId);
+  } catch (error) {
+    if (inDialog && $('import-error')) { $('import-error').textContent=error.message; $('import-error').hidden=false; }
+    else toast(error.message);
+  } finally { importBusy=false; if (inDialog) lockImportDialog(false); }
+}
+async function replaceFromFile(file) {
+  if (dialog.open || importBusy || libraryBusy) return;
+  if (sourceDirty()) { toast('Сначала примените изменения JSON.'); return; }
+  const original = active(), id = activeId;
+  if (!original) { await importFiles([file],importDestination()); return; }
+  importBusy=true;
+  let candidate;
+  try {
+    candidate=await readImport(file,id);
+    if (original.parent) {
+      if (candidate.notation !== 'idef0') throw Error('Дочерний лист IDEF0 можно заменить только диаграммой IDEF0.');
+      candidate.parent=clone(original.parent);
+      delete candidate.rootCode;
+    } else if (original.folderId) candidate.folderId=original.folderId;
+    candidate=validateDiagram(candidate);
+    if (active() !== original || sourceDirty()) throw Error('Диаграмма изменилась. Перетащите файл снова.');
+  } catch (error) { toast(error.message); return; }
+  finally { importBusy=false; }
+  modal('Заменить открытую диаграмму?',`<p>«${esc(original.title)}» будет заменена диаграммой «${esc(candidate.title)}» из файла ${esc(file.name)}. ID и папка сохранятся; текущие данные останутся в истории версий.</p>
+    <p id="replace-error" class="source-error" role="status" hidden></p>
+    <div class="dialog-actions"><button class="button" type="button" id="cancel-replace">Отмена</button><button class="button danger" type="button" id="confirm-replace">Заменить</button></div>`);
+  $('cancel-replace').onclick=()=>dialog.close();
+  $('confirm-replace').onclick=async()=>{
+    if(importBusy)return;
+    importBusy=true;lockImportDialog(true);
+    try {
+      if (active()!==original || sourceDirty()) throw Error('Диаграмма изменилась. Закройте окно и перетащите файл снова.');
+      await flush(id);
+      if (pending.has(id) || writing.has(id) || failures.has(id) || active()!==original) throw Error('Текущая диаграмма не сохранена или изменилась. Повторите операцию.');
+      const saved=await request('/api/diagrams/'+id,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({diagram:candidate,revision:documents.get(id).revision})});
+      refreshVersion++;documents.set(id,saved);
+      selected=linkFrom=placing=hover=pointer=null;guides=[];previousTap=null;undo=[];redo=[];mode='visual';tool='select';
+      validationMarks={diagramId:null,issues:[]};dialog.close();render();fit();toast('Диаграмма заменена. Предыдущая версия сохранена.');
+    }catch(error){$('replace-error').textContent=error.message;$('replace-error').hidden=false;}
+    finally{importBusy=false;lockImportDialog(false);}
+  };
+}
+const editorDrop=$('canvas').closest('.editor');
+editorDrop.addEventListener('dragover',e=>{
+  if(!hasFiles(e))return;
+  e.preventDefault();e.dataTransfer.dropEffect='copy';editorDrop.classList.add('file-drop-hover');
+});
+editorDrop.addEventListener('dragleave',e=>{if(!editorDrop.contains(e.relatedTarget))editorDrop.classList.remove('file-drop-hover');});
+editorDrop.addEventListener('drop',e=>{
+  editorDrop.classList.remove('file-drop-hover');
+  if(!hasFiles(e))return;
+  e.preventDefault();e.stopPropagation();
+  const files=[...e.dataTransfer.files];
+  if(!active()) {void importFiles(files,importDestination());return;}
+  if(files.length!==1){toast('Для замены открытой диаграммы перетащите один JSON. Несколько файлов импортируйте в папку.');return;}
+  void replaceFromFile(files[0]);
+});
+// Files outside the supported drop zones must not navigate away from FreeStudio.
+document.addEventListener('dragover',e=>{if(hasFiles(e))e.preventDefault();});
+document.addEventListener('drop',e=>{if(hasFiles(e))e.preventDefault();});
 try {
   await loadBpmnMarkerMode();
   await refresh();

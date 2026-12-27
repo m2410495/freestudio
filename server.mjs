@@ -116,6 +116,24 @@ function copyBranches(diagrams, folderId, preserveFolder) {
 async function batchDiagrams(body,response) {
   const {action,ids,revisions,folderId = null,diagrams} = body;
   if (folderId !== null && !folders.some(f => f.id === folderId)) return json(response,409,{error:'Папка не найдена.'});
+  if (action === 'import') {
+    // All files in the import are validated before the single atomic save.
+    let rows;
+    try {
+      if (!Array.isArray(diagrams) || !diagrams.length || diagrams.length > 1000) throw Error('Выберите файлы JSON.');
+      const used = new Set(documents.map(row=>row.diagram.id));
+      rows = diagrams.map(source=>{
+        const diagram = validateDiagram(source);
+        if (used.has(diagram.id)) throw Error('ID импортируемой диаграммы уже существует.');
+        used.add(diagram.id);
+        detachDiagram(diagram);
+        setFolder(diagram,folderId);
+        return {diagram:validateDiagram(diagram),revision:1};
+      });
+    } catch (error) { return json(response,400,{error:error.message}); }
+    await save([...documents,...rows]);
+    return json(response,201,{rows});
+  }
   if (action === 'paste-copy') {
     let rows;
     try {
